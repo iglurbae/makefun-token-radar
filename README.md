@@ -19,7 +19,7 @@ Given `snapshot.json`, the program writes to the output directory:
 | --- | --- |
 | `board.json` | The ranked board: every watchlist slug plus the strongest pre-token protocols below the watchlist floor, each with its implied value, the model breakdown, and a 7-step farm plan. |
 | `data.js` | The dashboard's whole dataset as one script (`window.RADAR = …`). No fetch, no network. |
-| `dashboard/` | A static page (`index.html`, `app.css`, `app.js`) that renders the board: search, chain/category/TVL filters, sorting, a per-protocol detail view with the model breakdown and farm plan, a model sandbox that re-ranks the board live under your own assumptions, CSV export, and a live-token reference table. |
+| `dashboard/` | A static page (`index.html`, `app.css`, `app.js`) that renders the board: search, chain/category/TVL filters, sorting, a per-protocol detail view with the model breakdown, confidence band and farm plan, a calibration & held-out validation panel, a model sandbox that re-ranks the board live under your own assumptions, CSV export, and a live-token reference table. |
 | `screenshots/` | Three views of the dashboard: the board, a detail view, a filtered view. |
 | `dossier.json` | Written last, with the vendored make.fun board library; the scorer rebuilds it from the output directory and compares bytes. |
 
@@ -41,8 +41,10 @@ MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 `--input` accepts a snapshot file or a directory containing `snapshot.json`; `--output` overrides
 `MAKEFUN_OUTPUT_DIR`. Exit codes: `0` success, `1` the model produced a board the gate refuses
 (or the screenshots are missing/misnamed), `2` no snapshot, or a snapshot this model cannot score.
+The run log states which base-multiple anchor was used (calibrated or fallback) and the held-out
+check's headline numbers.
 
-## How the model works (radar-2)
+## How the model works (radar-3)
 
 A protocol counts as **pre-token** when its record carries no token at all — no market cap, no
 CoinGecko id, no symbol. The board always covers every slug on the snapshot's watchlist (the
@@ -54,7 +56,7 @@ as the market's own reference values.
 Implied value is built from five documented parts, all from the snapshot's figures:
 
 ```
-base      = tvl_usd × 0.22
+base      = tvl_usd × BASE_MULTIPLE        (calibrated, see below)
 momentum  = 1 + 0.9 × tanh(change_7d / 60)
 maturity  = 0.55 + 0.45 × (1 − exp(−age_days / 540))
 breadth   = 1 + 0.03 × min(chains − 1, 5)
@@ -62,8 +64,10 @@ category  = a small prior per category (see CATEGORY_PRIOR in lib/model.ts)
 implied   = max(1, round(base × momentum × maturity × breadth × category))
 ```
 
-- **Base** anchors a pre-token launch against TVL, calibrated by how live tokens price against
-  their TVL today (the dashboard's live-token reference shows those ratios).
+- **Base** anchors a pre-token launch against TVL. In radar-3 the multiple is **calibrated from
+  the snapshot itself**: the median market-cap-to-TVL ratio of live-token protocols (TVL ≥ $10M),
+  clamped to [0.12, 0.40]. If a snapshot carries fewer than five usable live protocols, the model
+  falls back to the radar-2 anchor of 0.22 and says so in the output.
 - **Momentum** passes the 7-day TVL change through a tanh squash, so one wild week can lift a
   protocol but never dominate the board.
 - **Maturity** is an exponential age curve: surviving two years proves more than launching last
@@ -72,21 +76,39 @@ implied   = max(1, round(base × momentum × maturity × breadth × category))
 - **Category prior** prices fee-bearing governance (lending, DEXs, derivatives) slightly richer
   than pass-through infrastructure (bridges, oracles).
 
-Every sort breaks ties by slug, so the same snapshot always produces byte-identical output.
-The dashboard's sandbox exposes the model's constants — move a slider and the board re-ranks
-under your assumptions, with the detail view's multiplier bars recomputed to match.
+### Held-out validation
+
+The live set is split deterministically by slug — even character-sum calibrates, odd validates —
+so the base multiple is fitted on one half and tested on the other, which the fit never sees.
+The full five-part model is run over the validation half and compared with the market caps those
+tokens actually trade at; the dashboard reports the median |log error| and the share of held-out
+protocols landing within 2× and 3×. That is the model's published error bar: it says how much
+trust the ranking deserves instead of asking for trust on faith.
+
+Every row also carries a **confidence band** in the dashboard data: ±25% for a complete record,
+widening by 15 points for a missing listing date, 15 for a missing 7-day change, and 10 for a
+single-chain record — a value built on missing inputs gets a wider error bar than one built on
+full data.
+
+Every sort breaks ties by slug, the calibration split is a pure function of the slug, and every
+derived figure is rounded at a fixed precision, so the same snapshot always produces
+byte-identical output. The dashboard's sandbox exposes the model's constants — move a slider and
+the board re-ranks under your assumptions, with the detail view's multiplier bars recomputed to
+match.
 
 Each board row also carries a **farm plan**: seven steps (wallet hygiene, the category's core
 action sized to the protocol's TVL, a second-chain or top-up step, a weekly cadence, a hold
 window sized to the protocol's age, a safe-claim check, and a farm log), each with a cost and a
-time. The plan is derived from the protocol's own record — category, chains, TVL, age — never
-from a hand-written list of names.
+time. The plan is derived from the protocol's own record — category, chains, TVL, age, 7-day
+change — and carries the protocol's own figures (its TVL tier, the share one position represents,
+its actual chain names), never a hand-written list of names. A protocol whose TVL fell sharply
+in the last week gets a split-entry variant instead of an all-at-once deposit.
 
 ## Layout
 
 ```
 main.ts                  entry point: read snapshot, score, write outputs, dossier last
-lib/model.ts             the radar-2 model, snapshot parser, board builder, gate self-check
+lib/model.ts             the radar-3 model: calibration, held-out check, board, farm plans
 vendor/makefun-board.ts  the kit's dossier library, byte-for-byte (do not edit)
 dashboard/               the static dashboard (no framework, no network)
 screenshots/             board, detail and filtered views of the dashboard

@@ -1,10 +1,14 @@
 // Token radar entry (Node 22+, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-2 model in lib/model.ts, writes the ranked board to
+// pre-token protocol with the radar-3 model in lib/model.ts, writes the ranked board to
 // /output/board.json, writes the dashboard's data to /output/data.js, copies this repository's
 // dashboard/ and screenshots/ to /output, and writes /output/dossier.json last with the vendored
 // make.fun library — the scorer rebuilds that dossier from /output and compares bytes.
+//
+// radar-3 calibrates its base multiple from the snapshot's own live-token protocols and reports
+// a held-out validation (see lib/model.ts); the run log below states which anchor was used, so a
+// reader of the log can tell a calibrated run from a fallback one without opening the board.
 //
 // The dashboard is a static page with no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js render window.RADAR from data.js.
@@ -98,7 +102,13 @@ for (const name of shots) {
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
+const cal = radar.calibration;
+const anchorLine =
+  cal.method === 'calibrated'
+    ? `token radar: base multiple ${cal.base_multiple} calibrated from ${cal.calibration_samples} live protocols (median mcap/TVL ${cal.median_mcap_tvl}), held-out check on ${cal.validation_samples}: median |log error| ${cal.validation_median_log_error}, ${cal.validation_within_2x === null ? '—' : `${Math.round(cal.validation_within_2x * 100)}%`} within 2x\n`
+    : `token radar: base multiple ${cal.base_multiple} (fallback anchor: only ${cal.calibration_samples} live protocols available to calibrate against)\n`;
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+    anchorLine +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

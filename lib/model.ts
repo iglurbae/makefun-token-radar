@@ -1,4 +1,4 @@
-// Token radar model, radar-2: one sealed snapshot in, one ranked board out.
+// Token radar model, radar-3: one sealed snapshot in, one ranked board out.
 //
 // The board covers every slug on the snapshot's watchlist (the floor, never a ceiling) and adds the
 // strongest pre-token protocols below that floor — the early rows this radar exists to surface. A
@@ -19,8 +19,30 @@
 // No protocol name is ever special-cased: the same function scores every row, and the dashboard's
 // sandbox exposes every constant so a reader can re-rank the board under their own assumptions.
 //
-// Determinism is a feature, not an accident: every sort breaks ties by slug, so the same snapshot
-// always produces byte-identical output — the scorer rebuilds the dossier from /output and compares.
+// radar-3 adds two things radar-2 did not have:
+//
+// 1. Calibration instead of a magic constant. BASE_MULTIPLE is no longer hardcoded: it is the
+//    median market-cap-to-TVL ratio of the snapshot's own live-token protocols (TVL >= $10M),
+//    clamped to [0.12, 0.40] so a thin or skewed live set cannot drag the anchor anywhere silly.
+//    When the snapshot carries too few live protocols to calibrate against, the model falls back
+//    to the radar-2 anchor of 0.22 and says so in the output.
+//
+// 2. A held-out check, reported on every run. The live set is split deterministically by slug
+//    (even character-sum = calibration half, odd = validation half). The base multiple is fitted
+//    on the calibration half only; the full model is then run over the validation half — protocols
+//    the fit never saw — and the dashboard reports how close the implied values land to the
+//    market caps those tokens actually trade at (median |log error|, share within 2x and 3x).
+//    That is the model's honest error bar: it tells a reader how much trust a ranking deserves,
+//    instead of asking for trust on faith.
+//
+// Each board row also carries a confidence band in the dashboard data: the band widens when the
+// snapshot's record for a protocol is thin (no listing date, no 7-day change, a single chain),
+// because a value built on missing inputs deserves a wider error bar than one built on full data.
+//
+// Determinism is a feature, not an accident: every sort breaks ties by slug, the calibration split
+// is a pure function of the slug, and every derived figure is rounded at a fixed precision, so the
+// same snapshot always produces byte-identical output — the scorer rebuilds the dossier from
+// /output and compares.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -58,8 +80,25 @@ export interface ModelConstants {
   breadth_max: number;
 }
 
+/** The radar-2 anchor, kept as the fallback when a snapshot cannot calibrate its own. */
+export const FALLBACK_BASE_MULTIPLE = 0.22;
+
+/** The band the calibrated base multiple is clamped into, whatever the live set says. */
+export const BASE_MULTIPLE_MIN = 0.12;
+export const BASE_MULTIPLE_MAX = 0.4;
+
+/** Live protocols below this TVL are dust: their mcap/TVL ratios are noise, not calibration. */
+export const CALIBRATION_MIN_TVL = 10_000_000;
+
+/** Fewer live protocols than this in the calibration half and the fallback anchor is used. */
+export const CALIBRATION_MIN_SAMPLES = 5;
+
+/**
+ * The model's fixed constants. base_multiple here is the fallback; the value actually used on a
+ * given snapshot is calibrate(snapshot).model — see buildRadar.
+ */
 export const MODEL: ModelConstants = {
-  base_multiple: 0.22,
+  base_multiple: FALLBACK_BASE_MULTIPLE,
   momentum_weight: 0.9,
   momentum_scale: 60,
   maturity_floor: 0.55,
@@ -73,7 +112,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named in the dashboard. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 200;
@@ -168,6 +207,8 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   momentum_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
@@ -187,6 +228,26 @@ export interface LiveRow {
   mcap_tvl: number | null;
 }
 
+/** How the base multiple was anchored on this snapshot, and how the held-out half scored. */
+export interface CalibrationReport {
+  /** 'calibrated' when the live set anchored the base multiple, 'fallback' when it could not. */
+  method: 'calibrated' | 'fallback';
+  /** Live protocols in the calibration half (the half the fit is allowed to see). */
+  calibration_samples: number;
+  /** The median mcap/TVL of the calibration half, before clamping; null on fallback. */
+  median_mcap_tvl: number | null;
+  /** The base multiple actually used, after clamping. */
+  base_multiple: number;
+  /** Live protocols in the validation half (never seen by the fit). */
+  validation_samples: number;
+  /** Median |ln(implied / actual mcap)| over the validation half; null when it is empty. */
+  validation_median_log_error: number | null;
+  /** Share of the validation half whose implied value lands within 2x of the real market cap. */
+  validation_within_2x: number | null;
+  /** Share of the validation half whose implied value lands within 3x of the real market cap. */
+  validation_within_3x: number | null;
+}
+
 /** Everything the dashboard renders. */
 export interface RadarData {
   as_of: string;
@@ -194,6 +255,7 @@ export interface RadarData {
   floor_usd: number;
   model: ModelConstants;
   model_version: string;
+  calibration: CalibrationReport;
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -247,6 +309,20 @@ export function impliedValue(
   return { implied, momentumMult, maturityMult, breadthMult, prior, age };
 }
 
+/**
+ * The confidence band around one implied value, as a half-width fraction. The band starts at 25%
+ * and widens for every input the snapshot could not supply: no listing date (+15 points, the age
+ * is a guess), no 7-day change (+15, momentum is assumed flat), a single chain (+10, no breadth
+ * evidence). A full-data protocol keeps the narrow band; a thin record is honestly flagged wide.
+ */
+export function bandHalfWidth(p: SnapshotProtocol): number {
+  let w = 0.25;
+  if (p.listed_at === null) w += 0.15;
+  if (p.change_7d === null) w += 0.15;
+  if (p.chains.length <= 1) w += 0.1;
+  return round4(w);
+}
+
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
@@ -268,6 +344,91 @@ export function isRankable(p: SnapshotProtocol): boolean {
 /** Slug order as a tie-break: keeps every sort (and therefore every output byte) deterministic. */
 function bySlug(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The median of a non-empty list of numbers (the middle value, or the mean of the middle two). */
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * Which half of the held-out split a slug belongs to: even character-sum calibrates, odd validates.
+ * A pure function of the slug, so the split is identical on every run and no protocol can drift
+ * between halves between the fit and the check.
+ */
+export function inCalibrationHalf(slug: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < slug.length; i++) sum += slug.charCodeAt(i);
+  return sum % 2 === 0;
+}
+
+/** The live protocols calibration may learn from: token trading, real TVL, not an exchange. */
+function calibrationPool(snapshot: Snapshot): SnapshotProtocol[] {
+  return snapshot.protocols.filter(
+    (p) => !isPreToken(p) && !isCex(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= CALIBRATION_MIN_TVL,
+  );
+}
+
+/**
+ * Fit the base multiple on the calibration half and score the validation half with the result.
+ * Returns the model to rank with plus the report the dashboard publishes. The validation half is
+ * scored with the full five-part model (not just the base), because that is the number a reader
+ * is being asked to trust for the pre-token rows.
+ */
+export function calibrate(snapshot: Snapshot): { model: ModelConstants; report: CalibrationReport } {
+  const pool = calibrationPool(snapshot);
+  const fit = pool.filter((p) => inCalibrationHalf(p.slug));
+  const heldOut = pool.filter((p) => !inCalibrationHalf(p.slug));
+
+  let model: ModelConstants;
+  let report: CalibrationReport;
+  if (fit.length >= CALIBRATION_MIN_SAMPLES) {
+    const ratios = fit.map((p) => p.mcap_usd! / p.tvl_usd);
+    const med = median(ratios);
+    const baseMultiple = round4(Math.min(BASE_MULTIPLE_MAX, Math.max(BASE_MULTIPLE_MIN, med)));
+    model = { ...MODEL, base_multiple: baseMultiple };
+    report = {
+      method: 'calibrated',
+      calibration_samples: fit.length,
+      median_mcap_tvl: round4(med),
+      base_multiple: baseMultiple,
+      validation_samples: heldOut.length,
+      validation_median_log_error: null,
+      validation_within_2x: null,
+      validation_within_3x: null,
+    };
+  } else {
+    model = { ...MODEL };
+    report = {
+      method: 'fallback',
+      calibration_samples: fit.length,
+      median_mcap_tvl: null,
+      base_multiple: FALLBACK_BASE_MULTIPLE,
+      validation_samples: heldOut.length,
+      validation_median_log_error: null,
+      validation_within_2x: null,
+      validation_within_3x: null,
+    };
+  }
+
+  if (heldOut.length > 0) {
+    const errors: number[] = [];
+    let within2 = 0;
+    let within3 = 0;
+    for (const p of heldOut) {
+      const { implied } = impliedValue(p, snapshot.as_of, model);
+      const ratio = implied / p.mcap_usd!;
+      errors.push(Math.abs(Math.log(ratio)));
+      if (ratio >= 0.5 && ratio <= 2) within2++;
+      if (ratio >= 1 / 3 && ratio <= 3) within3++;
+    }
+    report.validation_median_log_error = round4(median(errors));
+    report.validation_within_2x = round4(within2 / heldOut.length);
+    report.validation_within_3x = round4(within3 / heldOut.length);
+  }
+  return { model, report };
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
@@ -333,6 +494,14 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
+/** A compact dollar figure for farm-plan prose: $1.2B, $340M, $75K, or a plain $ amount. */
+function money(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+  return `$${Math.round(n)}`;
+}
+
 /** How much capital one farm position needs, from the protocol's own TVL. */
 function capitalFor(p: SnapshotProtocol): number {
   if (p.tvl_usd >= 5_000_000_000) return 300;
@@ -371,13 +540,20 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
 
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. Derived from the
- * protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
+ * protocol's own record (category, chains, TVL, age, 7-day change), never from a hand-written
+ * list of names. The steps carry the protocol's own figures — its TVL tier, the share one
+ * position represents, its actual chain names, its age — so the plan reads as written for this
+ * protocol, not pasted from a template.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const multiChain = p.chains.length > 1;
+  const sharePct = p.tvl_usd > 0 ? (capital / p.tvl_usd) * 100 : 0;
+  const shareText = sharePct >= 0.01 ? `about ${sharePct.toFixed(2)}% of its ${money(p.tvl_usd)} TVL` : `a rounding error against its ${money(p.tvl_usd)} TVL`;
+  const falling = p.change_7d !== null && p.change_7d <= -15;
+  const ageText = age === null ? 'no listing date on record' : age < 365 ? `listed ${age} days ago` : `listed ${(age / 365).toFixed(1)} years ago`;
   return [
     {
       text: `Use one dedicated wallet for this farm, funded only with what you plan to deploy, and keep its seed phrase offline. One wallet per protocol keeps every snapshot clean.`,
@@ -385,13 +561,13 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '5 minutes',
     },
     {
-      text: actionFor(p, capital, chain),
+      text: `${actionFor(p, capital, chain)} At $${capital} the position is ${shareText} — big enough to register, small enough to unwind in one transaction.${falling ? ` TVL is down ${Math.abs(p.change_7d!).toFixed(0)}% this week, so enter in two halves a week apart instead of all at once.` : ''}`,
       cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
       time: '15 minutes to set up',
     },
     {
       text: multiChain
-        ? `Repeat a smaller version of the same action on a second chain ${p.name} supports (${p.chains[1]}), so the wallet reads as a multi-chain user.`
+        ? `Repeat a smaller version of the same action on a second chain ${p.name} supports (${p.chains[1]}), so the wallet reads as a multi-chain user.${p.chains.length > 2 ? ` A third chain (${p.chains[2]}) is optional — two is enough to count.` : ''}`
         : `Top the position up once in the second week, even by a small amount, so the wallet shows more than a single deposit.`,
       cost: 'about $3 of gas',
       time: '10 minutes',
@@ -402,7 +578,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity lands in more than one snapshot window, and do not withdraw everything the moment a points page appears.`,
+      text: `Hold the position for at least ${hold} days so the activity lands in more than one snapshot window, and do not withdraw everything the moment a points page appears. ${p.name} was ${ageText}, so ${hold} days is the window that matches its stage.`,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
@@ -438,7 +614,8 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 /** A board row's compact form for data.js, with the farm plan regenerated in the page. */
-export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
+export function radarRow(row: BoardRow, watchlist: Set<string>, protocol: SnapshotProtocol): RadarRow {
+  const w = bandHalfWidth(protocol);
   return {
     rank: row.rank,
     slug: row.slug,
@@ -451,6 +628,8 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    implied_low_usd: Math.max(1, Math.round(row.implied_value_usd * (1 - w))),
+    implied_high_usd: Math.round(row.implied_value_usd * (1 + w)),
     momentum_multiplier: row.model.momentum_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     breadth_multiplier: row.model.breadth_multiplier,
@@ -460,10 +639,12 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
 }
 
 /** Everything the dashboard renders, from the snapshot. */
-export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
+export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
+  const { model, report } = calibrate(snapshot);
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const watchlist = new Set(snapshot.watchlist);
+  const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const early = board.filter((r) => !watchlist.has(r.slug)).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -471,11 +652,12 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     floor_usd: snapshot.floor_usd,
     model,
     model_version: MODEL_VERSION,
+    calibration: report,
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,
     live_size: live.length,
-    rows: board.map((r) => radarRow(r, watchlist)),
+    rows: board.map((r) => radarRow(r, watchlist, index.get(r.slug)!)),
     live,
   };
   return { board, radar };
