@@ -18,6 +18,9 @@
 // protocol that has survived, with diminishing returns; breadth credits distribution across chains.
 // No protocol name is ever special-cased: the same function scores every row, and the dashboard's
 // sandbox exposes every constant so a reader can re-rank the board under their own assumptions.
+//
+// Determinism is a feature, not an accident: every sort breaks ties by slug, so the same snapshot
+// always produces byte-identical output — the scorer rebuilds the dossier from /output and compares.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -62,6 +65,8 @@ export const MODEL: ModelConstants = {
   maturity_floor: 0.55,
   maturity_range: 0.45,
   maturity_tau_days: 540,
+  // A protocol with no listing date is scored as one year old: old enough not to be dismissed as
+  // brand new, young enough not to earn the full maturity premium it has not proven.
   unknown_age_days: 365,
   breadth_step: 0.03,
   breadth_max: 5,
@@ -208,7 +213,7 @@ export class SnapshotError extends Error {
 const DAY_MS = 86_400_000;
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
-/** A finite number, else `fallback`. */
+/** A finite number, else `fallback`. Guards the model against NaN/Infinity leaking in from bad data. */
 function finite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
@@ -235,7 +240,9 @@ export function impliedValue(
   const maturityMult = model.maturity_floor + model.maturity_range * (1 - Math.exp(-Math.max(ageForModel, 0) / model.maturity_tau_days));
   const breadthMult = 1 + model.breadth_step * Math.min(Math.max(protocol.chains.length - 1, 0), model.breadth_max);
   const prior = categoryPrior(protocol.category);
-  const base = protocol.tvl_usd * model.base_multiple;
+  // A negative TVL is bad data, not a short position: clamp it to zero so one corrupt row cannot
+  // produce a nonsensical (or gate-refused) value.
+  const base = Math.max(0, finite(protocol.tvl_usd, 0)) * model.base_multiple;
   const implied = Math.max(1, Math.round(base * momentumMult * maturityMult * breadthMult * prior));
   return { implied, momentumMult, maturityMult, breadthMult, prior, age };
 }
@@ -248,27 +255,39 @@ export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
+/** Whether a protocol is a centralised exchange, whose "TVL" is custody, not a farmable protocol. */
+function isCex(p: SnapshotProtocol): boolean {
+  return (p.category ?? '').trim().toLowerCase() === 'cex';
+}
+
 /** Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool. */
 export function isRankable(p: SnapshotProtocol): boolean {
-  return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
+  return isPreToken(p) && !isCex(p) && !VERSIONED.test(p.name);
+}
+
+/** Slug order as a tie-break: keeps every sort (and therefore every output byte) deterministic. */
+function bySlug(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
   const chosen = new Map<string, SnapshotProtocol>();
+  // The watchlist is a floor, never a ceiling: every watchlist slug is ranked as given, without
+  // re-applying the early-radar filters to it.
   for (const slug of snapshot.watchlist) {
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
-    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || bySlug(a.slug, b.slug))
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => ({ p, ...impliedValue(p, snapshot.as_of, model) }));
-  scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  scored.sort((a, b) => b.implied - a.implied || bySlug(a.p.slug, b.p.slug));
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -299,7 +318,12 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 /** A step as one string: its action, then its cost and time, within the gate's 20..600 characters. */
 export function stepText(step: FarmStep): string {
   let s = `${step.text} Cost: ${step.cost}. Time: ${step.time}.`;
-  if (s.length > 600) s = `${s.slice(0, 596)}...`;
+  if (s.length > 600) {
+    // Truncate at a word boundary so the step never ends mid-word.
+    const cut = s.slice(0, 597);
+    const lastSpace = cut.lastIndexOf(' ');
+    s = `${lastSpace > 0 ? cut.slice(0, lastSpace) : cut}...`;
+  }
   if (s.length < 20) s = `${s} Hold the position and check the protocol's own page.`;
   return s;
 }
@@ -398,8 +422,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
 /** The live-token protocols, by market cap, for the dashboard's reference view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
-    .filter((p) => !isPreToken(p) && p.category !== 'CEX')
-    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd)
+    .filter((p) => !isPreToken(p) && !isCex(p))
+    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || b.tvl_usd - a.tvl_usd || bySlug(a.slug, b.slug))
     .slice(0, LIVE_ROWS)
     .map((p) => ({
       slug: p.slug,
@@ -486,7 +510,9 @@ export function parseSnapshot(text: string): Snapshot {
       tvl_usd: p.tvl_usd,
       change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
       mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
-      listed_at: typeof p.listed_at === 'string' ? p.listed_at : null,
+      // A listing date the model cannot parse is treated as unknown rather than poisoning the age
+      // maths downstream; ageDays would return null for it anyway.
+      listed_at: typeof p.listed_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.listed_at) ? p.listed_at : null,
       gecko_id: typeof p.gecko_id === 'string' ? p.gecko_id : null,
       symbol: typeof p.symbol === 'string' ? p.symbol : null,
     };

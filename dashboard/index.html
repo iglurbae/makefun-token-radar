@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Token Launch Radar: every pre-token protocol in the sealed snapshot, ranked by implied value, with a step-by-step farm plan for each one.">
 <title>Token Launch Radar — pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -17,6 +18,8 @@
   </div>
   <div class="headstats" id="headstats"></div>
 </header>
+
+<noscript><p class="panel">This dashboard needs JavaScript: the board is computed in the page from the snapshot data the entry program wrote beside it. Enable JavaScript, or read board.json instead.</p></noscript>
 
 <section class="panel controls" aria-label="Board controls">
   <label class="ctl grow">Search
@@ -53,25 +56,25 @@
       <option value="young">Age (youngest)</option>
     </select>
   </label>
-  <button id="csv" class="btn" type="button">Export CSV</button>
+  <button id="csv" class="btn" type="button" aria-label="Download the currently filtered board as a CSV file">Export CSV</button>
 </section>
 
 <main class="layout">
   <section class="panel board" aria-label="Ranked board">
     <div class="boardhead">
       <h2>Ranked board</h2>
-      <p id="boardnote" class="muted"></p>
+      <p id="boardnote" class="muted" aria-live="polite"></p>
     </div>
     <div class="tablewrap">
       <table id="board">
         <thead><tr>
-          <th class="num">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
-          <th class="num">TVL</th><th class="num">7d</th><th class="num">Implied value</th>
+          <th class="num" scope="col">#</th><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col">Chains</th>
+          <th class="num" scope="col">TVL</th><th class="num" scope="col">7d</th><th class="num" scope="col">Implied value</th>
         </tr></thead>
         <tbody></tbody>
       </table>
     </div>
-    <p class="muted small">Click any row for the model breakdown and the step-by-step farm plan. “Early” marks pre-token protocols below the watchlist floor — the launches this radar exists to catch before they have a token.</p>
+    <p class="muted small">Click any row — or focus it and press Enter — for the model breakdown and the step-by-step farm plan. “Early” marks pre-token protocols below the watchlist floor — the launches this radar exists to catch before they have a token.</p>
   </section>
 
   <aside class="panel detail" id="detail" aria-label="Protocol detail">
@@ -132,7 +135,7 @@
   <p class="muted">Protocols whose token already trades, by market cap — the market's own values, shown for calibration. Their market-cap-to-TVL ratios are what the base multiple is anchored against.</p>
   <div class="tablewrap">
     <table id="live">
-      <thead><tr><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th><th class="num">7d</th></tr></thead>
+      <thead><tr><th scope="col">Protocol</th><th scope="col">Category</th><th scope="col">Chains</th><th class="num" scope="col">TVL</th><th class="num" scope="col">Market cap</th><th class="num" scope="col">Mcap / TVL</th><th class="num" scope="col">7d</th></tr></thead>
       <tbody></tbody>
     </table>
   </div>

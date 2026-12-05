@@ -1,6 +1,7 @@
 // Token Launch Radar dashboard: renders window.RADAR (data.js) with no network and no framework.
 // The board, the detail view and the farm plans are all derived in the page from the snapshot
-// figures, using the same model the entry program ran — the sandbox re-ranks live.
+// figures, using the same model the entry program ran — the sandbox re-ranks live, and the detail
+// view's multiplier bars are recomputed under the sandbox model too, so they never go stale.
 (function () {
   'use strict';
   var R = window.RADAR;
@@ -8,14 +9,14 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var fmtUSD = function (n) {
-    if (n === null || n === undefined) return '—';
+    if (n === null || n === undefined || !isFinite(n)) return '—';
     if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
     if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
     if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
     return '$' + Math.round(n);
   };
   var fmtPct = function (n) {
-    if (n === null || n === undefined) return '—';
+    if (n === null || n === undefined || !isFinite(n)) return '—';
     var s = (n > 0 ? '+' : '') + n.toFixed(1) + '%';
     return '<span class="' + (n >= 0 ? 'pos' : 'neg') + '">' + s + '</span>';
   };
@@ -50,13 +51,16 @@
   // ---- the model, mirrored from lib/model.ts ------------------------------
   var PRIOR = { 'lending': 1.08, 'dexs': 1.06, 'dex aggregator': 1.04, 'derivatives': 1.07, 'options': 1.05, 'yield aggregator': 1.03, 'yield': 1.02, 'cdp': 1.05, 'liquid staking': 0.98, 'liquid restaking': 1.0, 'restaking': 1.0, 'bridge': 0.94, 'canonical bridge': 0.92, 'oracle': 0.96, 'prediction market': 1.04, 'insurance': 0.97, 'rwa': 1.02, 'algo-stables': 0.95, 'stablecoin issuer': 1.0, 'curator': 1.03, 'leveraged farming': 1.01, 'cross chain': 0.97, 'services': 0.96, 'nft marketplace': 0.95, 'gaming': 0.94, 'privacy': 1.0 };
   function priorOf(cat) { return cat ? (PRIOR[String(cat).trim().toLowerCase()] || 1) : 1; }
-  function impliedOf(r, m) {
+  // The full breakdown under model m, so the detail bars always match the ranked value.
+  function partsOf(r, m) {
     var change = (r.change_7d === null || r.change_7d === undefined) ? 0 : r.change_7d;
     var momentum = 1 + m.momentum_weight * Math.tanh(change / m.momentum_scale);
     var age = (r.age_days === null || r.age_days === undefined) ? m.unknown_age_days : r.age_days;
     var maturity = m.maturity_floor + m.maturity_range * (1 - Math.exp(-Math.max(age, 0) / m.maturity_tau_days));
     var breadth = 1 + m.breadth_step * Math.min(Math.max(r.chains.length - 1, 0), m.breadth_max);
-    return Math.max(1, Math.round(r.tvl_usd * m.base_multiple * momentum * maturity * breadth * priorOf(r.category)));
+    var prior = priorOf(r.category);
+    var implied = Math.max(1, Math.round(Math.max(0, r.tvl_usd) * m.base_multiple * momentum * maturity * breadth * prior));
+    return { implied: implied, momentum: momentum, maturity: maturity, breadth: breadth, prior: prior };
   }
 
   // ---- farm plan, mirrored from lib/model.ts ------------------------------
@@ -98,7 +102,12 @@
     var minTvl = Number($('mintvl').value), set = $('set').value, sort = $('sort').value;
     var rows = R.rows.map(function (r) {
       var copy = Object.assign({}, r);
-      copy.implied_value_usd = impliedOf(r, state.model);
+      var parts = partsOf(r, state.model);
+      copy.implied_value_usd = parts.implied;
+      copy.momentum_multiplier = parts.momentum;
+      copy.maturity_multiplier = parts.maturity;
+      copy.breadth_multiplier = parts.breadth;
+      copy.category_prior = parts.prior;
       return copy;
     });
     rows.sort(function (a, b) { return b.implied_value_usd - a.implied_value_usd; });
@@ -113,9 +122,9 @@
       return true;
     });
     if (sort === 'tvl') filtered.sort(function (a, b) { return b.tvl_usd - a.tvl_usd; });
-    else if (sort === 'change') filtered.sort(function (a, b) { return (b.change_7d || -1e9) - (a.change_7d || -1e9); });
-    else if (sort === 'age') filtered.sort(function (a, b) { return (b.age_days || -1) - (a.age_days || -1); });
-    else if (sort === 'young') filtered.sort(function (a, b) { return (a.age_days === null ? 1e9 : a.age_days) - (b.age_days === null ? 1e9 : b.age_days); });
+    else if (sort === 'change') filtered.sort(function (a, b) { return (b.change_7d == null ? -1e9 : b.change_7d) - (a.change_7d == null ? -1e9 : a.change_7d); });
+    else if (sort === 'age') filtered.sort(function (a, b) { return (b.age_days == null ? -1 : b.age_days) - (a.age_days == null ? -1 : a.age_days); });
+    else if (sort === 'young') filtered.sort(function (a, b) { return (a.age_days == null ? 1e9 : a.age_days) - (b.age_days == null ? 1e9 : b.age_days); });
     return { all: rows, shown: filtered };
   }
   function renderBoard() {
@@ -124,7 +133,7 @@
     var html = res.shown.map(function (r) {
       var badge = r.early ? '<span class="badge early">EARLY</span>' : '<span class="badge watch">WATCHLIST</span>';
       var chips = r.chains.slice(0, 3).map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') + (r.chains.length > 3 ? '<span class="chip">+' + (r.chains.length - 3) + '</span>' : '');
-      return '<tr data-slug="' + esc(r.slug) + '"' + (state.selected === r.slug ? ' class="sel"' : '') + '>' +
+      return '<tr data-slug="' + esc(r.slug) + '" tabindex="0" aria-selected="' + (state.selected === r.slug ? 'true' : 'false') + '"' + (state.selected === r.slug ? ' class="sel"' : '') + '>' +
         '<td class="num rank">' + r.rank + '</td>' +
         '<td><span class="pname">' + esc(r.name) + '</span>' + badge + '<br><span class="slug">' + esc(r.slug) + '</span></td>' +
         '<td>' + esc(r.category || '—') + '</td><td>' + chips + '</td>' +
@@ -138,7 +147,7 @@
   // ---- detail -------------------------------------------------------------
   function bar(label, mult, max) {
     var pct = Math.max(2, Math.min(100, (mult / max) * 100));
-    return '<div class="barlbl"><span>' + label + '</span><span>×' + mult.toFixed(3) + '</span></div><div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>';
+    return '<div class="barlbl"><span>' + label + '</span><span>×' + mult.toFixed(3) + '</span></div><div class="bar" role="img" aria-label="' + esc(label) + ' multiplier ' + mult.toFixed(3) + '"><i style="width:' + pct.toFixed(1) + '%"></i></div>';
   }
   function renderDetail(slug) {
     var res = currentRows();
@@ -168,9 +177,16 @@
       '<h3>Farm plan</h3><ol class="steps">' + steps + '</ol>';
     renderBoard();
   }
-  document.querySelector('#board tbody').addEventListener('click', function (ev) {
+  var boardBody = document.querySelector('#board tbody');
+  boardBody.addEventListener('click', function (ev) {
     var tr = ev.target.closest('tr[data-slug]');
     if (tr) renderDetail(tr.getAttribute('data-slug'));
+  });
+  // Rows are keyboard-operable: Enter or Space opens the same detail a click would.
+  boardBody.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    var tr = ev.target.closest('tr[data-slug]');
+    if (tr) { ev.preventDefault(); renderDetail(tr.getAttribute('data-slug')); }
   });
 
   // ---- sandbox ------------------------------------------------------------
@@ -198,7 +214,7 @@
     var res = currentRows();
     var lines = ['rank,slug,name,category,chains,tvl_usd,change_7d,age_days,implied_value_usd,early'];
     res.shown.forEach(function (r) {
-      lines.push([r.rank, r.slug, '"' + String(r.name).replace(/"/g, '""') + '"', '"' + String(r.category || '').replace(/"/g, '""') + '"', '"' + r.chains.join(';') + '"', r.tvl_usd, r.change_7d === null ? '' : r.change_7d, r.age_days === null ? '' : r.age_days, r.implied_value_usd, r.early ? 'early' : 'watchlist'].join(','));
+      lines.push([r.rank, r.slug, '"' + String(r.name).replace(/"/g, '""') + '"', '"' + String(r.category || '').replace(/"/g, '""') + '"', '"' + r.chains.join(';') + '"', r.tvl_usd, r.change_7d == null ? '' : r.change_7d, r.age_days == null ? '' : r.age_days, r.implied_value_usd, r.early ? 'early' : 'watchlist'].join(','));
     });
     var blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     var a = document.createElement('a');
