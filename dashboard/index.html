@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true"><span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span><span class="sweep"></span><span class="blip b1"></span><span class="blip b2"></span><span class="blip b3"></span></div>
+    <div>
+      <h1>Token Launch Radar</h1>
+      <p class="tag">Every pre-token protocol in the sealed snapshot, ranked by implied value — with the farm plan for each one.</p>
+    </div>
+  </div>
+  <div class="headstats" id="headstats"></div>
+</header>
+
+<section class="panel controls" aria-label="Board controls">
+  <label class="ctl grow">Search
+    <input id="q" type="search" placeholder="protocol name or slug…" autocomplete="off">
+  </label>
+  <label class="ctl">Chain
+    <select id="chain"><option value="">All chains</option></select>
+  </label>
+  <label class="ctl">Category
+    <select id="cat"><option value="">All categories</option></select>
+  </label>
+  <label class="ctl">Min TVL
+    <select id="mintvl">
+      <option value="0">Any</option>
+      <option value="10000000">$10M+</option>
+      <option value="50000000">$50M+</option>
+      <option value="250000000">$250M+</option>
+      <option value="1000000000">$1B+</option>
+    </select>
+  </label>
+  <label class="ctl">Set
+    <select id="set">
+      <option value="all">Watchlist + early</option>
+      <option value="watch">Watchlist only</option>
+      <option value="early">Early radar only</option>
+    </select>
+  </label>
+  <label class="ctl">Sort
+    <select id="sort">
+      <option value="implied">Implied value</option>
+      <option value="tvl">TVL</option>
+      <option value="change">7-day change</option>
+      <option value="age">Age (oldest)</option>
+      <option value="young">Age (youngest)</option>
+    </select>
+  </label>
+  <button id="csv" class="btn" type="button">Export CSV</button>
+</section>
+
+<main class="layout">
+  <section class="panel board" aria-label="Ranked board">
+    <div class="boardhead">
+      <h2>Ranked board</h2>
+      <p id="boardnote" class="muted"></p>
+    </div>
+    <div class="tablewrap">
+      <table id="board">
+        <thead><tr>
+          <th class="num">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+          <th class="num">TVL</th><th class="num">7d</th><th class="num">Implied value</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="muted small">Click any row for the model breakdown and the step-by-step farm plan. “Early” marks pre-token protocols below the watchlist floor — the launches this radar exists to catch before they have a token.</p>
+  </section>
+
+  <aside class="panel detail" id="detail" aria-label="Protocol detail">
+    <h2>Protocol detail</h2>
+    <p class="muted">Pick a row on the board. The detail shows exactly how its implied value is built — base, momentum, maturity, chain breadth and category prior — and the seven-step farm plan with costs and times.</p>
+  </aside>
+</main>
+
+<section class="panel sandbox" aria-label="Model sandbox">
+  <h2>Model sandbox</h2>
+  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page.</p>
+  <div class="sliders">
+    <label>Base multiple <span id="v-base"></span>
+      <input id="s-base" type="range" min="0.05" max="0.60" step="0.01">
+    </label>
+    <label>Momentum weight <span id="v-mom"></span>
+      <input id="s-mom" type="range" min="0" max="1.50" step="0.05">
+    </label>
+    <label>Maturity floor <span id="v-mat"></span>
+      <input id="s-mat" type="range" min="0.30" max="0.90" step="0.05">
+    </label>
+    <label>Breadth per extra chain <span id="v-brd"></span>
+      <input id="s-brd" type="range" min="0" max="0.10" step="0.01">
+    </label>
+    <button id="reset" class="btn" type="button">Reset to radar-2</button>
+  </div>
+  <p class="formula" id="formula"></p>
+</section>
+
+<section class="panel method" aria-label="Methodology">
+  <h2>How to read this radar</h2>
+  <div class="cols">
+    <div>
+      <h3>What “implied value” means</h3>
+      <p>It is an estimate of what a protocol's token could be worth at launch if it priced like comparable live protocols price against their TVL today. It is not a promise and not a price prediction — it is a ranking device, built only from the snapshot's own figures so any reader can check every number.</p>
+      <h3>The five parts</h3>
+      <ul>
+        <li><strong>Base</strong> — TVL × 0.22, the anchor multiple for a pre-token launch.</li>
+        <li><strong>Momentum</strong> — the 7-day TVL change through a tanh squash, so one wild week can lift a protocol but never dominate the board.</li>
+        <li><strong>Maturity</strong> — an exponential age curve: a protocol that has survived two years has proven more than one listed last month, with diminishing returns.</li>
+        <li><strong>Breadth</strong> — +3% per extra chain (capped at five): more chains, wider distribution surface for a future token.</li>
+        <li><strong>Category prior</strong> — a small, published adjustment per category; fee-bearing governance (lending, DEXs, derivatives) prices slightly richer than pass-through infrastructure (bridges, oracles).</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Watchlist vs early radar</h3>
+      <p>The watchlist is the house floor: pre-token protocols at or above the snapshot's TVL floor. The early radar adds the strongest pre-token protocols below that floor — smaller today, but exactly where a future launch is cheapest to farm. Both sets are ranked together, and every row is marked so you can tell them apart.</p>
+      <h3>Dynamic by construction</h3>
+      <p>Nothing here is a hand-kept list. The program reads whatever snapshot it is given and derives the board, the values and the farm plans from the figures in it — run it on tomorrow's universe and it finds tomorrow's pre-token protocols, including ones that do not exist yet in this snapshot.</p>
+      <h3>Risk, plainly</h3>
+      <p>A pre-token protocol may never launch a token, may launch one worth little, or may fail. Farming costs gas and locks capital. Size positions so a zero is survivable, keep one wallet per protocol, and never pay anyone to “claim” an airdrop.</p>
+    </div>
+  </div>
+</section>
+
+<section class="panel live" aria-label="Live token reference">
+  <h2>Live-token reference</h2>
+  <p class="muted">Protocols whose token already trades, by market cap — the market's own values, shown for calibration. Their market-cap-to-TVL ratios are what the base multiple is anchored against.</p>
+  <div class="tablewrap">
+    <table id="live">
+      <thead><tr><th>Protocol</th><th>Category</th><th>Chains</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th><th class="num">7d</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<footer class="foot">
+  <p id="footline"></p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
