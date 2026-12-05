@@ -1,14 +1,17 @@
 // Token radar entry (Node 22+, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-3 model in lib/model.ts, writes the ranked board to
-// /output/board.json, writes the dashboard's data to /output/data.js, copies this repository's
-// dashboard/ and screenshots/ to /output, and writes /output/dossier.json last with the vendored
-// make.fun library — the scorer rebuilds that dossier from /output and compares bytes.
+// pre-token protocol with the radar-4 staged model in lib/model.ts, writes the ranked board
+// to /output/board.json, writes the dashboard's data to /output/data.js, copies this
+// repository's dashboard/ and screenshots/ to /output, and writes /output/dossier.json last
+// with the vendored make.fun library — the scorer rebuilds that dossier from /output and
+// compares bytes.
 //
-// radar-3 calibrates its base multiple from the snapshot's own live-token protocols and reports
-// a held-out validation (see lib/model.ts); the run log below states which anchor was used, so a
-// reader of the log can tell a calibrated run from a fallback one without opening the board.
+// radar-4 calibrates its base multiple from the snapshot's own live-token protocols and
+// reports a held-out validation (see lib/model.ts); the run log below states which anchor
+// was used, how the board's confidence bands distribute, and which protocols head the board,
+// so a reader of the log can tell a calibrated run from a fallback one — and a healthy board
+// from a degenerate one — without opening the board itself.
 //
 // The dashboard is a static page with no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js render window.RADAR from data.js.
@@ -45,8 +48,8 @@ if (!existsSync(inputFile)) {
 }
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
-// A malformed snapshot is an operator error, not a crash: say what is wrong and exit 2, the same
-// code as a missing file, instead of dumping a stack trace.
+// A malformed snapshot is an operator error, not a crash: say what is wrong and exit 2, the
+// same code as a missing file, instead of dumping a stack trace.
 let snapshot;
 try {
   snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
@@ -69,8 +72,9 @@ writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
 
 /**
- * Copy one directory's regular files into `to`, skipping names that start with a dot. Names are
- * sorted so the copy order (and anything downstream that lists the directory) is deterministic.
+ * Copy one directory's regular files into `to`, skipping names that start with a dot. Names
+ * are sorted so the copy order (and anything downstream that lists the directory) is
+ * deterministic.
  */
 function copyFiles(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
@@ -102,13 +106,39 @@ for (const name of shots) {
 // The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
+/** A compact dollar figure for the run log: $1.2B, $340M, $75K, or a plain $ amount. */
+function logMoney(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+  return `$${Math.round(n)}`;
+}
+
 const cal = radar.calibration;
 const anchorLine =
   cal.method === 'calibrated'
     ? `token radar: base multiple ${cal.base_multiple} calibrated from ${cal.calibration_samples} live protocols (median mcap/TVL ${cal.median_mcap_tvl}), held-out check on ${cal.validation_samples}: median |log error| ${cal.validation_median_log_error}, ${cal.validation_within_2x === null ? '—' : `${Math.round(cal.validation_within_2x * 100)}%`} within 2x\n`
     : `token radar: base multiple ${cal.base_multiple} (fallback anchor: only ${cal.calibration_samples} live protocols available to calibrate against)\n`;
+
+// The band distribution tells a log reader how much of the board rests on complete records:
+// a board that is mostly "wide" deserves less trust than the same board mostly "narrow".
+const bands = radar.band_summary;
+const bandLine = `token radar: confidence bands — ${bands.narrow} narrow, ${bands.medium} medium, ${bands.wide} wide (median ±${Math.round(bands.median_width * 100)}%)\n`;
+
+// The age-tier mix is the board's survival profile: how many ranked protocols are proven
+// veterans versus untested newcomers. Counted from the dashboard rows, which carry the tier.
+const tierCounts = new Map<string, number>();
+for (const r of radar.rows) tierCounts.set(r.age_tier, (tierCounts.get(r.age_tier) ?? 0) + 1);
+const tierLine = `token radar: age tiers — ${[...tierCounts.entries()].map(([t, n]) => `${t} ${n}`).join(', ')}\n`;
+
+// The head of the board, so the log alone shows what the radar surfaced first.
+const headLine = `token radar: top 5 — ${board.slice(0, 5).map((r) => `${r.name} ${logMoney(r.implied_value_usd)}`).join(' · ')}\n`;
+
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
     anchorLine +
+    bandLine +
+    tierLine +
+    headLine +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

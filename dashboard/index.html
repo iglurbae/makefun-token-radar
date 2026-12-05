@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Token Launch Radar: every pre-token protocol in the sealed snapshot, ranked by implied value, with a step-by-step farm plan for each one.">
+<meta name="description" content="Token Launch Radar: every pre-token protocol in the sealed snapshot, ranked by implied value with a staged radar-4 model, confidence bands, and a step-by-step farm plan for each one.">
 <title>Token Launch Radar — pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -75,24 +75,45 @@
       </table>
     </div>
     <p class="muted small">Click any row — or focus it and press Enter — for the model breakdown and the step-by-step farm plan. “Early” marks pre-token protocols below the watchlist floor — the launches this radar exists to catch before they have a token. The band is the value's error bar: it widens when the snapshot's record for a protocol is thin (no listing date, no 7-day change, one chain).</p>
+    <p class="muted small" id="filtersummary" aria-live="polite"></p>
   </section>
 
   <aside class="panel detail" id="detail" aria-label="Protocol detail">
     <h2>Protocol detail</h2>
-    <p class="muted">Pick a row on the board. The detail shows exactly how its implied value is built — base, momentum, maturity, chain breadth and category prior — and the seven-step farm plan with costs and times.</p>
+    <p class="muted">Pick a row on the board. The detail shows exactly how its implied value is built — base, momentum, spike quality, maturity curve and age tier, chain breadth net of concentration, the TVL scale dampener, and the category prior — and the seven-step farm plan with costs and times.</p>
   </aside>
 </main>
+
+<section class="panel bands" aria-label="Confidence band distribution">
+  <h2>How much of this board rests on complete records?</h2>
+  <p class="muted">Every row carries a confidence band. This panel counts them: narrow rows had a listing date, a 7-day change and more than one chain in the snapshot; each missing input widens the band. It is the board's own honesty check — a ranking that is mostly wide-band rows deserves less trust than the same ranking mostly narrow.</p>
+  <div id="bandstats"></div>
+</section>
 
 <section class="panel validation" aria-label="Model calibration and held-out validation">
   <h2>Calibration &amp; held-out check</h2>
   <p class="muted">The base multiple is not a guess: it is fitted on half of the snapshot's live-token protocols and tested on the other half, which the fit never sees. These are the numbers from this run.</p>
   <div class="vstats" id="vstats"></div>
-  <p class="muted small">Split rule: a live protocol calibrates when its slug's character sum is even, validates when it is odd — deterministic, so the same snapshot always splits the same way. Only live protocols with at least $10M TVL count; below that, mcap/TVL ratios are dust. The fitted median is clamped to [0.12, 0.40]; with fewer than five calibration samples the model falls back to the radar-2 anchor of 0.22 and says so above.</p>
+  <p class="muted small">Split rule: a live protocol calibrates when its slug's character sum is even, validates when it is odd — deterministic, so the same snapshot always splits the same way. Only live protocols with at least $10M TVL count; below that, mcap/TVL ratios are dust. The fitted median is clamped to [0.12, 0.40]; with fewer than five calibration samples the model falls back to the radar-2 anchor of 0.22 and says so above. The held-out check runs the full staged model — every radar-4 stage, not just the base — over protocols the fit never saw, and compares against the market caps those tokens actually trade at.</p>
+</section>
+
+<section class="panel compare" aria-label="Compare two protocols">
+  <h2>Compare two protocols</h2>
+  <p class="muted">Pick any two rows and see them stage by stage: where the gap between them actually comes from. Ratios are A ÷ B under the current sandbox model; the verdict names the single widest gap.</p>
+  <div class="cmpcontrols">
+    <label class="ctl grow">Protocol A
+      <select id="cmp-a"></select>
+    </label>
+    <label class="ctl grow">Protocol B
+      <select id="cmp-b"></select>
+    </label>
+  </div>
+  <div id="cmp-out"></div>
 </section>
 
 <section class="panel sandbox" aria-label="Model sandbox">
   <h2>Model sandbox</h2>
-  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page.</p>
+  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page. The scale exponent and concentration penalty are radar-4's new stages: set the exponent to 1.00 and the penalty to 0% to recover the radar-3 shape.</p>
   <div class="sliders">
     <label>Base multiple <span id="v-base"></span>
       <input id="s-base" type="range" min="0.05" max="0.60" step="0.01">
@@ -106,7 +127,13 @@
     <label>Breadth per extra chain <span id="v-brd"></span>
       <input id="s-brd" type="range" min="0" max="0.10" step="0.01">
     </label>
-    <button id="reset" class="btn" type="button">Reset to radar-3</button>
+    <label>TVL scale exponent <span id="v-scale"></span>
+      <input id="s-scale" type="range" min="0.80" max="1.05" step="0.01">
+    </label>
+    <label>Single-chain concentration <span id="v-conc"></span>
+      <input id="s-conc" type="range" min="0" max="0.20" step="0.01">
+    </label>
+    <button id="reset" class="btn" type="button">Reset to radar-4</button>
   </div>
   <p class="formula" id="formula"></p>
 </section>
@@ -117,18 +144,22 @@
     <div>
       <h3>What “implied value” means</h3>
       <p>It is an estimate of what a protocol's token could be worth at launch if it priced like comparable live protocols price against their TVL today. It is not a promise and not a price prediction — it is a ranking device, built only from the snapshot's own figures so any reader can check every number.</p>
-      <h3>The five parts</h3>
+      <h3>The staged model (radar-4)</h3>
       <ul>
         <li><strong>Base</strong> — TVL × the calibrated multiple (fitted above, not hardcoded).</li>
         <li><strong>Momentum</strong> — the 7-day TVL change through a tanh squash, so one wild week can lift a protocol but never dominate the board.</li>
-        <li><strong>Maturity</strong> — an exponential age curve: a protocol that has survived two years has proven more than one listed last month, with diminishing returns.</li>
-        <li><strong>Breadth</strong> — +3% per extra chain (capped at five): more chains, wider distribution surface for a future token.</li>
+        <li><strong>Spike quality</strong> — a protocol under six months old that just jumped over 40% in a week takes a small temporary discount: it has not yet survived the week after the jump.</li>
+        <li><strong>Maturity</strong> — an exponential survival curve times a discrete age tier (nascent / young / established / veteran): crossing a tier boundary is a qualitative change in what a protocol has survived, and the tier says so.</li>
+        <li><strong>Breadth net of concentration</strong> — +3% per extra chain (capped at five), minus a penalty that phases in for large single-chain protocols, whose whole distribution risk sits on one network.</li>
+        <li><strong>TVL scale</strong> — a log-scale dampener: live tokens do not price linearly against TVL, so the tenth billion proves less than the first hundred million.</li>
         <li><strong>Category prior</strong> — a small, published adjustment per category; fee-bearing governance (lending, DEXs, derivatives) prices slightly richer than pass-through infrastructure (bridges, oracles).</li>
       </ul>
     </div>
     <div>
       <h3>Watchlist vs early radar</h3>
       <p>The watchlist is the house floor: pre-token protocols at or above the snapshot's TVL floor. The early radar adds the strongest pre-token protocols below that floor — smaller today, but exactly where a future launch is cheapest to farm. Both sets are ranked together, and every row is marked so you can tell them apart.</p>
+      <h3>How to read a band</h3>
+      <p>The band is the value's error bar, not decoration. ±25% means the snapshot carried a full record for that protocol. ±50% or wider means the model had to assume at least two inputs — treat the number as an order of magnitude and lean on the rank, not the dollars. The band panel above counts how the whole board distributes, and the CSV export carries each row's band width so the caveat survives offline.</p>
       <h3>Dynamic by construction</h3>
       <p>Nothing here is a hand-kept list. The program reads whatever snapshot it is given and derives the board, the values and the farm plans from the figures in it — run it on tomorrow's universe and it finds tomorrow's pre-token protocols, including ones that do not exist yet in this snapshot.</p>
       <h3>Risk, plainly</h3>

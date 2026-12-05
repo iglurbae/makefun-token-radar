@@ -100,6 +100,24 @@ ol.steps .meta { color: var(--muted); font-size: 13px; }
 .vstats { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
 .vstats .stat { background: var(--panel2); }
 
+/* band distribution: three proportional bars, narrow green through wide amber-red */
+.bandrow { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.bandlbl { flex: 0 0 240px; font-size: 13px; color: var(--muted); }
+.bandtrack { flex: 1 1 auto; height: 14px; background: #1c2a38; border-radius: 7px; overflow: hidden; }
+.bandtrack i { display: block; height: 100%; border-radius: 7px; }
+.bandtrack i.bn { background: linear-gradient(90deg, #1d7a56, var(--accent)); }
+.bandtrack i.bm { background: linear-gradient(90deg, #8a6a1d, var(--accent2)); }
+.bandtrack i.bw { background: linear-gradient(90deg, #8a3b1d, var(--bad)); }
+.bandnum { flex: 0 0 90px; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+@media (max-width: 640px) { .bandlbl { flex-basis: 150px; } .bandnum { flex-basis: 70px; } }
+
+/* compare */
+.cmpcontrols { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
+table.cmp td, table.cmp th { white-space: normal; }
+table.cmp tbody tr { cursor: default; }
+table.cmp tbody tr:hover { background: transparent; }
+table.cmp td:first-child { color: var(--muted); }
+
 /* sandbox + method */
 .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; align-items: end; margin-top: 10px; }
 .sliders label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
