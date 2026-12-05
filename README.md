@@ -1,5 +1,11 @@
 # Token Launch Radar
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/iglurbae/makefun-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/iglurbae/makefun-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Entered in the [token-radar-01 bounty on make.fun](https://make.fun/bounty/token-radar-01).
+
 A make.fun bounty entry: a Node 22+ program (standard library only, no dependencies, no network)
 that reads one sealed snapshot of DeFi protocols and ranks every **pre-token** protocol by an
 implied launch value derived only from the snapshot's own figures — with a step-by-step farm plan
