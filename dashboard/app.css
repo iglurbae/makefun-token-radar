@@ -68,6 +68,8 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0;
 table { border-collapse: collapse; width: 100%; font-size: 12px; }
 th, td { padding: 6px 5px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 #board td:nth-child(3) { white-space: normal; min-width: 84px; }
+#board th, #board td { padding: 6px 4px; }
+#board td:nth-child(2) { min-width: 150px; }
 th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; position: sticky; top: 0; background: var(--panel); }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: #16222f; }
@@ -82,6 +84,13 @@ tbody tr.sel { background: #17301f; }
 .badge { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 700; vertical-align: 2px; margin-left: 6px; }
 .badge.early { background: #3a2c10; color: var(--accent2); border: 1px solid #6b5216; }
 .badge.watch { background: #0e2f22; color: var(--accent); border: 1px solid #1d5c40; }
+.badge.live { background: #14273d; color: #7fb8ff; border: 1px solid #2b4a6b; }
+.badge.aside { background: #2a1a1a; color: var(--bad); border: 1px solid #5c2b2b; }
+.ledgerwrap { max-height: 560px; overflow-y: auto; }
+.ledgerwrap thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+#ledgertable tbody tr { cursor: default; }
+#ledgertable tbody tr:hover { background: transparent; }
+#curveplot svg { display: block; margin-top: 10px; }
 .boardhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
 
 /* detail */

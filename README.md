@@ -19,7 +19,7 @@ Given `snapshot.json`, the program writes to the output directory:
 | --- | --- |
 | `board.json` | The ranked board: every watchlist slug plus the strongest pre-token protocols below the watchlist floor, each with its implied value, the model breakdown, and a 7-step farm plan. |
 | `data.js` | The dashboard's whole dataset as one script (`window.RADAR = …`). No fetch, no network. |
-| `dashboard/` | A static page (`index.html`, `app.css`, `app.js`) that renders the board: search, chain/category/TVL filters, sorting, a per-protocol detail view with the staged model breakdown, confidence band and farm plan, a band-distribution panel, a calibration & held-out validation panel, a two-protocol comparison, a model sandbox that re-ranks the board live under your own assumptions, CSV export of the current filter, and a live-token reference table. |
+| `dashboard/` | A static page (`index.html`, `app.css`, `app.js`) that renders the board: search, chain/category/TVL filters, sorting, a per-protocol detail view with the staged model breakdown, confidence band, bootstrap rank range and costed farm verdict, a band-distribution panel, a size-curve plot with the fitted line against live peers, a calibration & held-out validation panel, a two-protocol comparison, a model sandbox that re-ranks the board live under your own assumptions, CSV export of the current filter, a live-token reference table, and a ledger accounting for all 758 protocols in the snapshot. |
 | `screenshots/` | Three views of the dashboard: the board, a detail view, a filtered view. |
 | `dossier.json` | Written last, with the vendored make.fun board library; the scorer rebuilds it from the output directory and compares bytes. |
 
@@ -41,82 +41,96 @@ MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
 `--input` accepts a snapshot file or a directory containing `snapshot.json`; `--output` overrides
 `MAKEFUN_OUTPUT_DIR`. Exit codes: `0` success, `1` the model produced a board the gate refuses
 (or the screenshots are missing/misnamed), `2` no snapshot, or a snapshot this model cannot score.
-The run log states which base-multiple anchor was used (calibrated or fallback), the held-out
-check's headline numbers, how the board's confidence bands distribute, the age-tier mix, and the
-top five protocols by implied value.
+The run log states which size-curve anchor was used (fitted or fallback), the held-out
+check's headline numbers on both splits, how the board's confidence bands distribute, the age-tier mix, and the
+top five protocols by expected value.
 
-## How the model works (radar-4)
+## How the model works (radar-5)
 
 A protocol counts as **pre-token** when its record carries no token at all — no market cap, no
-CoinGecko id, no symbol. The board always covers every slug on the snapshot's watchlist (the
-floor, never a ceiling) and adds the strongest pre-token protocols below that floor — the early
-radar. Centralised exchanges and versioned pools (names ending in a release marker like `V3`)
-are excluded from the early set, and protocols whose token already trades are shown separately
-as the market's own reference values.
+CoinGecko id, no symbol. The board ranks exactly the protocols the house watchlist rule keeps
+when it is applied at every TVL, not just above the $50M floor: the 40 on the watchlist plus
+the protocols below it the rule keeps and the few above it the list leaves out. (The snapshot
+carries no parent-protocol field, so the rule's parent clause cannot be applied; the ledger
+says so.) Centralised exchanges, versioned pools, wrapped or staked products and excluded
+categories are set aside with the reason, and protocols whose token already trades are shown
+separately as the market's own reference values. Every one of the snapshot's 758 protocols is
+accounted for in the ledger.
 
-radar-4 rebuilds the valuation as a **staged pipeline** over extracted features. Each stage is a
-small pure function with its own constants, so a reader can audit one signal at a time:
+radar-5 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
+Each stage is a small pure function with its own constants, so a reader can audit one signal
+at a time:
 
 ```
-features  = extract(record)                      (age, tier, chain count, completeness, prior)
-base      = tvl_usd × BASE_MULTIPLE              (calibrated, see below)
+curve     = 10^(a + b·log10(TVL))            (Huber-fitted on the live set, see below)
 momentum  = 1 + 0.9 × tanh(change_7d / 60)
 spike     = 0.96 if age < 180d and change_7d > 40%, else 1
 maturity  = [0.55 + 0.45 × (1 − exp(−age_days / 540))] × tier(age)
 breadth   = [1 + 0.03 × min(chains − 1, 5)] × concentration
-scale     = (tvl_usd / $100M)^(0.92 − 1), clamped to [0.5, 2.0]
-category  = a small prior per category (see CATEGORY_PRIOR in lib/model.ts)
-implied   = max(1, round(base × momentum × spike × maturity × breadth × scale × category))
+launch    = curve × momentum × spike × maturity × breadth × category
+odds      = logistic(TVL, age, chains, change_7d, category)   (fitted on all 758)
+expected  = launch × odds
 ```
 
-- **Base** anchors a pre-token launch against TVL. The multiple is **calibrated from the snapshot
-  itself**: the median market-cap-to-TVL ratio of live-token protocols (TVL ≥ $10M), clamped to
-  [0.12, 0.40]. If a snapshot carries fewer than five usable live protocols in the calibration
-  half, the model falls back to the radar-2 anchor of 0.22 and says so in the output.
+- **Size curve** replaces radar-4's fixed base multiple and scale dampener. It is the regression
+  of log10(market cap) on log10(TVL) over the snapshot's live-token protocols (TVL ≥ $10M),
+  fitted Huber-robust so a few mania-priced outliers cannot drag it. On this snapshot the fit
+  is log10(mcap) = 3.71 + 0.44·log10(TVL): the market pays much less per TVL dollar as TVL
+  grows, and the slope is measured, not assumed. With fewer than five usable live protocols
+  the model falls back to the radar-2 anchor of 0.22 × TVL, expressed as a curve.
 - **Momentum** passes the 7-day TVL change through a tanh squash, so one wild week can lift a
   protocol but never dominate the board.
-- **Spike quality** (new in radar-4) discounts a young protocol whose TVL just jumped more than
-  40% in a week by 4%: it has not yet survived the week after the jump. The discount is temporary
-  by construction — the same protocol stops paying it at six months old, or when the jump cools.
-- **Maturity** is an exponential survival curve multiplied by a discrete **age tier** (new in
-  radar-4): nascent (<90 days, ×0.94), young (<1 year, ×0.98), established (<3 years, ×1.00),
-  veteran (×1.03), unknown listing date (×0.99). The curve rewards each additional day less than
-  the last; the tier adds the step the curve cannot express — crossing from "young" to
-  "established" is a qualitative change in what a protocol has survived. An unknown listing date
-  is scored as one year old on the curve and lands in the unknown tier.
-- **Breadth net of concentration** (concentration new in radar-4): breadth credits distribution
-  across chains, capped at five extra chains; concentration debits the opposite shape — a large
-  protocol on a single chain carries all of its distribution risk on one network. The debit
-  phases in linearly with TVL up to −8% at $500M, so a small single-chain protocol, which has
-  not yet had the chance to expand, is barely touched.
-- **TVL scale** (new in radar-4) is a log-scale dampener: live tokens do not price linearly
-  against TVL — the market pays less per TVL dollar as TVL grows. At exponent 0.92 a $10B
-  protocol's TVL counts about 31% less per dollar than a $100M protocol's, and a $1M protocol's
-  about 45% more; the dampener is neutral at $100M and bounded to [0.5, 2.0] so it can never
-  dominate the ranking.
+- **Spike quality** discounts a young protocol whose TVL just jumped more than 40% in a week by
+  4%: it has not yet survived the week after the jump. The discount is temporary by
+  construction — the same protocol stops paying it at six months old, or when the jump cools.
+- **Maturity** is an exponential survival curve multiplied by a discrete **age tier**: nascent
+  (<90 days, ×0.94), young (<1 year, ×0.98), established (<3 years, ×1.00), veteran (×1.03),
+  unknown listing date (×0.99). The curve rewards each additional day less than the last; the
+  tier adds the step the curve cannot express — crossing from "young" to "established" is a
+  qualitative change in what a protocol has survived. An unknown listing date is scored as one
+  year old on the curve and lands in the unknown tier.
+- **Breadth net of concentration**: breadth credits distribution across chains, capped at five
+  extra chains; concentration debits the opposite shape — a large protocol on a single chain
+  carries all of its distribution risk on one network. The debit phases in linearly with TVL
+  up to −8% at $500M, so a small single-chain protocol, which has not yet had the chance to
+  expand, is barely touched.
 - **Category prior** prices fee-bearing governance (lending, DEXs, derivatives) slightly richer
   than pass-through infrastructure (bridges, oracles).
+- **Peer odds** is a logistic model over all 758 protocols: does a protocol with this TVL, age,
+  chain count, 7-day change and category have a token? Features are standardised and the model
+  is fitted by gradient descent (1500 fixed steps, no randomness). The odds step the launch
+  value down to the expected value the board sorts on. The odds are clamped to [0.02, 0.98] so
+  no row is ever valued at zero.
 
-The board's published breakdown (`board.json` → `model`) folds each radar-4 stage into the
-nearest of the five classic fields — scale rides on the base multiple, the spike discount on
-momentum, the tier on maturity, the concentration debit on breadth — so the five published
-multipliers still multiply to the implied value. The dashboard data (`data.js`) additionally
-carries every stage separately (`scale_multiplier`, `concentration_multiplier`, `tier_multiplier`,
-`spike_multiplier`, `age_tier`, `band_width`), and the detail view renders each stage as its own
-bar.
+The board's published breakdown (`board.json` → `model`) carries the fitted curve parameters
+and each stage multiplier, so the expected value can be recomputed from the row. The dashboard
+data (`data.js`) additionally carries every stage separately (`curve_value_usd`,
+`concentration_multiplier`, `tier_multiplier`, `spike_multiplier`, `age_tier`, `band_width`,
+`launch_value_usd`, `token_odds`, `rank_lo`, `rank_hi`), and the detail view renders each stage
+as its own bar.
 
-### Held-out validation
+### Held-out validation — twice
 
-The live set is split deterministically by slug — even character-sum calibrates, odd validates —
-so the base multiple is fitted on one half and tested on the other, which the fit never sees.
-The full staged model is run over the validation half and compared with the market caps those
-tokens actually trade at; the dashboard reports the median |log error| and the share of held-out
-protocols landing within 2× and 3×. Log error is the honest metric for values spanning orders of
-magnitude: a 2× miss costs the same whether the protocol is worth $2M or $2B. That panel is the
-model's published error bar: it says how much trust the ranking deserves instead of asking for
-trust on faith. Read it as follows: a median |log error| near 0.69 means the typical held-out
-value lands within about 2× of the real market cap; the within-2× share is the fraction of
-held-out protocols the model prices that closely.
+The live set is split deterministically two different ways — even/odd character-sum of the slug,
+and a hash of the slug — so the model is fitted on one half and tested on the other, which the
+fit never sees, twice over. Each split fits the curve on its fit half and scores the full model
+(launch value, the quantity a market cap can check) against the market caps the held-out tokens
+actually trade at; the odds model is fitted on the same half and its AUC measured on the other
+half. The dashboard reports both splits' median |log error| and within-2×/3× shares, and both
+AUCs. Log error is the honest metric for values spanning orders of magnitude: a 2× miss costs
+the same whether the protocol is worth $2M or $2B. On this snapshot: split 1 median |log error|
+1.16 with 26% within 2× and odds AUC 0.74; split 2 median |log error| 1.45 with 31% within 2×
+and odds AUC 0.71. The ranking itself uses the full-pool fits, so no live protocol is wasted —
+and the dashboard shows both halves' errors instead of hiding that the fitted slope moves
+between them (0.59 on split 1, 0.23 on split 2).
+
+### Bootstrap rank ranges
+
+The curve is refitted on 200 bootstrap resamples of the live set (fixed seed, so the run is
+deterministic) and the board re-ranked each time with the odds and stages fixed. Every row
+carries its rank's 10th–90th percentile. A row whose range is wide is a row the curve fit
+cannot place precisely — the range is the honest error bar on the rank, the way the band is
+the honest error bar on the dollars.
 
 ### Confidence bands — how to read them
 
@@ -137,20 +151,24 @@ CSV export carries each row's band width as its own column so the caveat survive
 
 ### The dashboard's extra views
 
+- **Evidence strip** — the fitted curve, the two held-out AUCs, and the ledger counts sit at
+  the top of the page, before the board: the numbers the ranking stands on, where a reader
+  meets them first.
+- **Size-curve plot** — a log-log scatter of the live protocols the curve was fitted on, the
+  fitted line, and this board's launch values. A row far above the line earned its value from
+  the stages, not its size.
 - **Compare two protocols** — pick any two rows and see them stage by stage, with A÷B ratios and
   a verdict naming the single widest gap ("the widest single gap is maturity at 1.42×"). It
   answers the question a ranking alone cannot: *why* does one protocol outrank another?
-- **Model sandbox** — every constant is a slider, including radar-4's scale exponent and
-  concentration penalty. Set the exponent to 1.00 and the penalty to 0% to recover the radar-3
-  shape and see which rows the new stages move. The board, detail, compare view and CSV export
-  all recompute under the sandbox model, so nothing on the page goes stale.
+- **Model sandbox** — every constant is a slider, including radar-5's curve intercept and slope.
+  Set the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves. The
+  board, detail, compare view and CSV export all recompute under the sandbox model, so nothing
+  on the page goes stale.
 - **CSV export** — exports exactly what the current filter shows, under the current sandbox
-  model, with every stage multiplier and the band width as separate columns: the export is
-  auditable offline, not just a list of names and values.
-
-Every sort breaks ties by slug, the calibration split is a pure function of the slug, and every
-derived figure is rounded at a fixed precision, so the same snapshot always produces
-byte-identical output.
+  model, with launch value, odds, rank range and the farm verdict as separate columns: the
+  export is auditable offline, not just a list of names and values.
+- **The ledger** — all 758 protocols in lanes (ranked / live token / set aside with the reason),
+  searchable and filterable, so no protocol in the snapshot is unaccounted for.
 
 Each board row also carries a **farm plan**: seven steps (wallet hygiene, the category's core
 action sized to the protocol's TVL, a second-chain or top-up step, a weekly cadence, a hold
@@ -158,18 +176,33 @@ window sized to the protocol's age, a safe-claim check, and a farm log), each wi
 time. The plan is derived from the protocol's own record — category, chains, TVL, age, 7-day
 change — and carries the protocol's own figures (its TVL tier, the share one position represents,
 its actual chain names), never a hand-written list of names. A protocol whose TVL fell sharply
-in the last week gets a split-entry variant instead of an all-at-once deposit.
+in the last week gets a split-entry variant instead of an all-at-once deposit. Above the plan,
+the **farm verdict** costs it: capital sized to the protocol's TVL, about $15 of gas for the
+whole plan, the share of the launch value a farmer must capture to cover the gas alone, and the
+expected capture if farmers split 5% of the launch value pro-rata by capital farmed. Where the
+net is negative, the verdict says so — farm it for the optionality, not the expected airdrop.
 
 ## Limitations, stated plainly
 
+- **The fitted slope wobbles.** Across the two held-out halves the slope is 0.59 and 0.23; the
+  full-pool fit is 0.44. The ranking uses the full-pool fit and the dashboard shows both
+  halves' errors — but a different snapshot could fit a materially different slope, and the
+  board would move with it. The bootstrap rank ranges exist for exactly this reason.
+- **The odds are a cross-sectional proxy, not a forecast.** "Has a token now" stands in for
+  "will launch a token". Survivorship and timing bias both apply: protocols that already
+  launched are older and different in ways the features only partly capture. AUC 0.74/0.71 is
+  real discrimination, not certainty.
+- **The farm verdict rests on one stated assumption** — farmers split 5% of the launch value
+  pro-rata by capital farmed. The true split is unknowable from the snapshot; the verdict is
+  useful for comparing rows, not for promising dollars.
 - **TVL is the only size signal in the snapshot.** The model cannot see revenue, users, code
   quality, team, or tokenomics design — a protocol with inflated or mercenary TVL will be ranked
-  as if the TVL were real. The scale dampener and concentration debit blunt the extremes; they
+  as if the TVL were real. The fitted curve and concentration debit blunt the extremes; they
   do not detect fake TVL.
 - **The calibration is only as good as the live set.** If a snapshot's live-token protocols are
-  few, skewed, or priced in a mania or a crash, the fitted base multiple inherits that. The
-  clamp to [0.12, 0.40] and the published held-out error bar exist precisely so a reader can
-  see when the anchor is shaky.
+  few, skewed, or priced in a mania or a crash, the fitted curve inherits that. The slope clamp
+  to [0.20, 0.90] and the published held-out error bars exist precisely so a reader can see
+  when the anchor is shaky.
 - **Momentum is one week deep.** A protocol mid-migration between chains can show a violent 7-day
   move that means nothing about its launch value; the tanh squash and spike discount limit the
   damage but cannot tell a migration from growth.
@@ -184,7 +217,7 @@ in the last week gets a split-entry variant instead of an all-at-once deposit.
 
 ```
 main.ts                  entry point: read snapshot, score, write outputs, dossier last
-lib/model.ts             the radar-4 staged model: features, stages, calibration, held-out
+lib/model.ts             the radar-5 fitted model: features, stages, size curve, peer odds,
                          check, band summary, comparison, board, farm plans
 vendor/makefun-board.ts  the kit's dossier library, byte-for-byte (do not edit)
 dashboard/               the static dashboard (no framework, no network)

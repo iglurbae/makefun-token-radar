@@ -1,17 +1,20 @@
 // Token radar entry (Node 22+, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-4 staged model in lib/model.ts, writes the ranked board
+// pre-token protocol with the radar-5 fitted model in lib/model.ts, writes the ranked board
 // to /output/board.json, writes the dashboard's data to /output/data.js, copies this
 // repository's dashboard/ and screenshots/ to /output, and writes /output/dossier.json last
 // with the vendored make.fun library — the scorer rebuilds that dossier from /output and
 // compares bytes.
 //
-// radar-4 calibrates its base multiple from the snapshot's own live-token protocols and
-// reports a held-out validation (see lib/model.ts); the run log below states which anchor
-// was used, how the board's confidence bands distribute, and which protocols head the board,
-// so a reader of the log can tell a calibrated run from a fallback one — and a healthy board
-// from a degenerate one — without opening the board itself.
+// radar-5 fits a Huber size curve of log10(mcap) on log10(TVL) from the snapshot's own
+// live-token protocols, estimates each protocol's peer token odds with a logistic model
+// over all 758 protocols, ranks by expected value (launch value x odds), and reports
+// bootstrap rank ranges and a held-out validation on two splits (see lib/model.ts); the
+// run log below states the fitted curve, the odds AUCs, how the board's confidence bands
+// distribute, and which protocols head the board, so a reader of the log can tell a
+// fitted run from a fallback one — and a healthy board from a degenerate one — without
+// opening the board itself.
 //
 // The dashboard is a static page with no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js render window.RADAR from data.js.
@@ -115,10 +118,16 @@ function logMoney(n: number): string {
 }
 
 const cal = radar.calibration;
+const pctOr = (v: number | null): string => (v === null ? '—' : `${Math.round(v * 100)}%`);
+const numOr = (v: number | null, d: number): string => (v === null ? '—' : v.toFixed(d));
+// The fitted curve, the two held-out splits and the odds AUCs: the evidence the ranking
+// stands on, in the log, so a reader need not open the dashboard to check it.
 const anchorLine =
-  cal.method === 'calibrated'
-    ? `token radar: base multiple ${cal.base_multiple} calibrated from ${cal.calibration_samples} live protocols (median mcap/TVL ${cal.median_mcap_tvl}), held-out check on ${cal.validation_samples}: median |log error| ${cal.validation_median_log_error}, ${cal.validation_within_2x === null ? '—' : `${Math.round(cal.validation_within_2x * 100)}%`} within 2x\n`
-    : `token radar: base multiple ${cal.base_multiple} (fallback anchor: only ${cal.calibration_samples} live protocols available to calibrate against)\n`;
+  cal.method === 'fitted-curve'
+    ? `token radar: size curve log10(mcap) = ${cal.curve_intercept} + ${cal.curve_slope}·log10(TVL), Huber-fitted on ${cal.curve_samples} live protocols\n` +
+      `token radar: held-out split 1 — median |log error| ${numOr(cal.split1.validation_median_log_error, 3)}, ${pctOr(cal.split1.validation_within_2x)} within 2x, odds AUC ${numOr(cal.split1.odds_auc, 2)}\n` +
+      `token radar: held-out split 2 — median |log error| ${numOr(cal.split2.validation_median_log_error, 3)}, ${pctOr(cal.split2.validation_within_2x)} within 2x, odds AUC ${numOr(cal.split2.odds_auc, 2)}\n`
+    : `token radar: size curve fallback log10(mcap) = ${cal.curve_intercept} + ${cal.curve_slope}·log10(TVL) (only ${cal.curve_samples} live protocols available to fit against)\n`;
 
 // The band distribution tells a log reader how much of the board rests on complete records:
 // a board that is mostly "wide" deserves less trust than the same board mostly "narrow".
@@ -132,13 +141,15 @@ for (const r of radar.rows) tierCounts.set(r.age_tier, (tierCounts.get(r.age_tie
 const tierLine = `token radar: age tiers — ${[...tierCounts.entries()].map(([t, n]) => `${t} ${n}`).join(', ')}\n`;
 
 // The head of the board, so the log alone shows what the radar surfaced first.
-const headLine = `token radar: top 5 — ${board.slice(0, 5).map((r) => `${r.name} ${logMoney(r.implied_value_usd)}`).join(' · ')}\n`;
+const headLine = `token radar: top 5 — ${board.slice(0, 5).map((r) => `${r.name} ${logMoney(r.implied_value_usd)} (odds ${r.token_odds})`).join(' · ')}\n`;
+const ledgerLine = `token radar: ledger — ${radar.integrity.ranked} ranked, ${radar.integrity.live} live-token reference, ${radar.integrity.set_aside} set aside (${Object.entries(radar.integrity.by_reason).map(([k, n]) => `${k} ${n}`).join(', ')})\n`;
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
     anchorLine +
     bandLine +
     tierLine +
+    ledgerLine +
     headLine +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dash.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
