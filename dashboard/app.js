@@ -3,7 +3,7 @@
 // from the snapshot figures, using the same fitted model the entry program ran — the sandbox
 // re-ranks live, and the detail view's stage bars are recomputed under the sandbox model too,
 // so they never go stale.
-// radar-5: the value is a Huber-fitted size curve (log10 mcap on log10 TVL) times the staged
+// radar-6: the value is a Huber-fitted size curve (log10 mcap on log10 TVL) times the staged
 // multipliers, stepped down by peer token odds from a logistic model over all 758 protocols.
 // The board ranks by expected value (launch x odds); every row carries a bootstrap rank range,
 // and the ledger accounts for every protocol in the snapshot.

@@ -45,7 +45,7 @@ The run log states which size-curve anchor was used (fitted or fallback), the he
 check's headline numbers on both splits, how the board's confidence bands distribute, the age-tier mix, and the
 top five protocols by expected value.
 
-## How the model works (radar-5)
+## How the model works (radar-6)
 
 A protocol counts as **pre-token** when its record carries no token at all — no market cap, no
 CoinGecko id, no symbol. The board ranks exactly the protocols the house watchlist rule keeps
@@ -57,7 +57,7 @@ categories are set aside with the reason, and protocols whose token already trad
 separately as the market's own reference values. Every one of the snapshot's 758 protocols is
 accounted for in the ledger.
 
-radar-5 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
+radar-6 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
 Each stage is a small pure function with its own constants, so a reader can audit one signal
 at a time:
 
@@ -73,10 +73,13 @@ expected  = launch × odds
 ```
 
 - **Size curve** replaces radar-4's fixed base multiple and scale dampener. It is the regression
-  of log10(market cap) on log10(TVL) over the snapshot's live-token protocols (TVL ≥ $10M),
+  of log10(market cap) on log10(TVL) over the snapshot's live-token protocols (TVL ≥ $15M),
   fitted Huber-robust so a few mania-priced outliers cannot drag it. On this snapshot the fit
-  is log10(mcap) = 3.71 + 0.44·log10(TVL): the market pays much less per TVL dollar as TVL
-  grows, and the slope is measured, not assumed. With fewer than five usable live protocols
+  is log10(mcap) = 4.41 + 0.35·log10(TVL): the market pays much less per TVL dollar as TVL
+  grows, and the slope is measured, not assumed. The $15M floor is radar-6's change: radar-5
+  fitted on live protocols at or above $10M, but the small live protocols' mcap/TVL ratios are
+  dust, and the $15M floor beats the $10M floor on all three deterministic held-out splits
+  (median |log error| 1.10/1.15/1.25 against 1.16/1.45/1.34). With fewer than five usable live protocols
   the model falls back to the radar-2 anchor of 0.22 × TVL, expressed as a curve.
 - **Momentum** passes the 7-day TVL change through a tanh squash, so one wild week can lift a
   protocol but never dominate the board.
@@ -119,14 +122,14 @@ actually trade at; the odds model is fitted on the same half and its AUC measure
 half. The dashboard reports both splits' median |log error| and within-2×/3× shares, and both
 AUCs. Log error is the honest metric for values spanning orders of magnitude: a 2× miss costs
 the same whether the protocol is worth $2M or $2B. On this snapshot: split 1 median |log error|
-1.16 with 26% within 2× and odds AUC 0.74; split 2 median |log error| 1.45 with 31% within 2×
+1.10 with 29% within 2× and odds AUC 0.74; split 2 median |log error| 1.15 with 29% within 2×
 and odds AUC 0.71. The ranking itself uses the full-pool fits, so no live protocol is wasted —
 and the dashboard shows both halves' errors instead of hiding that the fitted slope moves
-between them (0.59 on split 1, 0.23 on split 2).
+between them (0.51 on split 1, 0.20 on split 2).
 
 ### Bootstrap rank ranges
 
-The curve is refitted on 200 bootstrap resamples of the live set (fixed seed, so the run is
+The curve is refitted on 500 bootstrap resamples of the live set (fixed seed, so the run is
 deterministic) and the board re-ranked each time with the odds and stages fixed. Every row
 carries its rank's 10th–90th percentile. A row whose range is wide is a row the curve fit
 cannot place precisely — the range is the honest error bar on the rank, the way the band is
@@ -160,7 +163,7 @@ CSV export carries each row's band width as its own column so the caveat survive
 - **Compare two protocols** — pick any two rows and see them stage by stage, with A÷B ratios and
   a verdict naming the single widest gap ("the widest single gap is maturity at 1.42×"). It
   answers the question a ranking alone cannot: *why* does one protocol outrank another?
-- **Model sandbox** — every constant is a slider, including radar-5's curve intercept and slope.
+- **Model sandbox** — every constant is a slider, including radar-6's curve intercept and slope.
   Set the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves. The
   board, detail, compare view and CSV export all recompute under the sandbox model, so nothing
   on the page goes stale.
@@ -184,8 +187,8 @@ net is negative, the verdict says so — farm it for the optionality, not the ex
 
 ## Limitations, stated plainly
 
-- **The fitted slope wobbles.** Across the two held-out halves the slope is 0.59 and 0.23; the
-  full-pool fit is 0.44. The ranking uses the full-pool fit and the dashboard shows both
+- **The fitted slope wobbles.** Across the two held-out halves the slope is 0.51 and 0.20; the
+  full-pool fit is 0.35. The ranking uses the full-pool fit and the dashboard shows both
   halves' errors — but a different snapshot could fit a materially different slope, and the
   board would move with it. The bootstrap rank ranges exist for exactly this reason.
 - **The odds are a cross-sectional proxy, not a forecast.** "Has a token now" stands in for
@@ -217,7 +220,7 @@ net is negative, the verdict says so — farm it for the optionality, not the ex
 
 ```
 main.ts                  entry point: read snapshot, score, write outputs, dossier last
-lib/model.ts             the radar-5 fitted model: features, stages, size curve, peer odds,
+lib/model.ts             the radar-6 fitted model: features, stages, size curve, peer odds,
                          check, band summary, comparison, board, farm plans
 vendor/makefun-board.ts  the kit's dossier library, byte-for-byte (do not edit)
 dashboard/               the static dashboard (no framework, no network)

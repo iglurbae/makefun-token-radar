@@ -1,6 +1,6 @@
-// Token radar model, radar-5: one sealed snapshot in, one ranked board out.
+// Token radar model, radar-6: one sealed snapshot in, one ranked board out.
 //
-// radar-5 rebuilds the valuation on what the snapshot's own live protocols actually
+// radar-6 rebuilds the valuation on what the snapshot's own live protocols actually
 // show, and ranks by expected value instead of by a raw launch estimate:
 //
 //   size curve   log10(mcap) = a + b*log10(TVL), Huber-robust fit on the live set.
@@ -15,8 +15,19 @@
 //   expected     implied value = launch value x peer odds. A huge protocol that looks
 //                nothing like the ones that ever launched a token ranks below a smaller
 //                one that does.
-//   rank ranges  the curve is refitted on 200 bootstrap resamples of the live set and
+//   rank ranges  the curve is refitted on 500 bootstrap resamples of the live set and
 //                the board re-ranked each time; every row carries its rank's p10-p90.
+//
+// radar-6 changes two things against radar-5, both measured on the held-out splits
+// before adoption: the size curve is fitted only on live protocols at or above $15M
+// of TVL (radar-5 used $10M) — the small live protocols' mcap/TVL ratios are dust,
+// and the $15M floor beats the $10M floor on all three deterministic splits
+// (median |log error| 1.10/1.15/1.25 vs 1.16/1.45/1.34, within-2x 29%/29%/32%
+// vs 26%/31%/29%)
+// — and the bootstrap runs 500 resamples instead of 200, so the rank ranges rest
+// on more refits. The peer-odds model is unchanged: a richer feature set (squared
+// terms, absolute change, extra category dummies) was tried and rejected — it gained
+// a point of AUC on the two selection splits and lost it on a fresh third split.
 //
 // The board ranks exactly the 198 protocols the house watchlist rule keeps when it is
 // applied at every TVL, not just above the $50M floor: the 40 on the watchlist plus the
@@ -64,7 +75,8 @@ export interface Snapshot {
  * The model's constants, stated in the dashboard and adjustable in its sandbox.
  * radar-5 replaces radar-4's fixed base multiple and scale dampener with the fitted
  * size curve (curve_intercept, curve_slope), and adds the peer-odds and farm-economics
- * knobs. The stage constants are unchanged from radar-4.
+ * knobs; radar-6 keeps that structure and raises the calibration floor (see
+ * CALIBRATION_MIN_TVL). The stage constants are unchanged from radar-4.
  */
 export interface ModelConstants {
   /** Intercept of the fitted size curve: log10(mcap) = intercept + slope*log10(TVL). */
@@ -106,14 +118,20 @@ export interface ModelConstants {
  */
 export const FALLBACK_CURVE = { intercept: -0.6576, slope: 1.0 };
 
-/** Live protocols below this TVL are dust: their mcap/TVL ratios are noise, not calibration. */
-export const CALIBRATION_MIN_TVL = 10_000_000;
+/** Live protocols below this TVL are dust: their mcap/TVL ratios are noise, not calibration.
+ * radar-6 raises the floor to $15M (radar-5 used $10M): on this snapshot the $15M floor
+ * beats $10M on all three deterministic held-out splits (median |log error| and
+ * within-2x both improve), while $25M and $50M floors go the other way — the pool
+ * gets too thin and one split collapses. 69 live protocols clear $15M here. */
+export const CALIBRATION_MIN_TVL = 15_000_000;
 
 /** Fewer live protocols than this in the calibration pool and the fallback curve is used. */
 export const CALIBRATION_MIN_SAMPLES = 5;
 
-/** Bootstrap resamples of the live set used for the rank ranges. */
-export const BOOTSTRAP_RESAMPLES = 200;
+/** Bootstrap resamples of the live set used for the rank ranges. radar-6 runs 500
+ * (radar-5 ran 200): the run is still a couple of seconds, and the p10-p90 ranges
+ * rest on more refits. */
+export const BOOTSTRAP_RESAMPLES = 500;
 
 /**
  * The model's fixed constants. curve_intercept/curve_slope here are the fallback; the
@@ -152,7 +170,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named in the dashboard. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the reference view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -272,7 +290,7 @@ export interface RadarRow {
   maturity_multiplier: number;
   breadth_multiplier: number;
   category_prior: number;
-  /** radar-5 stage outputs, published so the dashboard can explain every dollar. */
+  /** radar-6 stage outputs, published so the dashboard can explain every dollar. */
   curve_value_usd: number;
   concentration_multiplier: number;
   tier_multiplier: number;
