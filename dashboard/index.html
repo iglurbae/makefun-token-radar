@@ -103,7 +103,7 @@
   <p class="muted">The curve is not a guess: log10(market cap) against log10(TVL) over the snapshot's live-token protocols, fitted Huber-robust so a few mania-priced outliers cannot drag it. Then the whole model is tested on two held-out splits the fits never see. These are the numbers from this run.</p>
   <div class="vstats" id="vstats"></div>
   <div id="curveplot"></div>
-  <p class="muted small">Split 1: a live protocol calibrates when its slug's character sum is even, validates when it is odd. Split 2: a hash of the slug. Only live protocols with at least $15M TVL count; below that, mcap/TVL ratios are dust. The held-out check scores the launch value — the quantity a market cap can check — against the caps those tokens actually trade at; the odds model is checked separately by its AUC on the same splits. The fitted slope moves between the halves (0.51 and 0.20 here), so the ranking uses the full-pool fit and this panel shows both halves' errors instead of hiding the wobble.</p>
+  <p class="muted small">Split 1: a live protocol calibrates when its slug's character sum is even, validates when it is odd. Split 2: a hash of the slug. Only live protocols with at least $10M TVL count; below that, mcap/TVL ratios are dust. The held-out check scores the launch value — the quantity a market cap can check — against the caps those tokens actually trade at; the odds model is checked separately by its AUC on the same splits. The fitted slope moves between the halves (0.59 and 0.23 here), so the ranking uses the full-pool fit and this panel shows both halves' errors instead of hiding the wobble.</p>
 </section>
 
 <section class="panel compare" aria-label="Compare two protocols">
@@ -122,7 +122,7 @@
 
 <section class="panel sandbox" aria-label="Model sandbox">
   <h2>Model sandbox</h2>
-  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page. The curve intercept and slope are radar-6's fit: move the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves.</p>
+  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page. The curve intercept and slope are radar-7's fit: move the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves.</p>
   <div class="sliders">
     <label>Curve intercept <span id="v-int"></span>
       <input id="s-int" type="range" min="0" max="6" step="0.05">
@@ -142,7 +142,7 @@
     <label>Single-chain concentration <span id="v-conc"></span>
       <input id="s-conc" type="range" min="0" max="0.20" step="0.01">
     </label>
-    <button id="reset" class="btn" type="button">Reset to radar-6</button>
+    <button id="reset" class="btn" type="button">Reset to radar-7</button>
   </div>
   <p class="formula" id="formula"></p>
 </section>
@@ -153,7 +153,7 @@
     <div>
       <h3>What “expected value” means</h3>
       <p>Two numbers, multiplied. The <strong>launch value</strong> is what the token could be worth at launch if it priced like comparable live protocols price against their TVL today — read off the fitted size curve, then adjusted by the staged multipliers. The <strong>peer token odds</strong> estimate how likely a protocol with this record is to have a token at all, from the peers' own record. The <strong>expected value</strong> is launch × odds: the ranking device. It is not a promise and not a price prediction.</p>
-      <h3>The model (radar-6)</h3>
+      <h3>The model (radar-7)</h3>
       <ul>
         <li><strong>Size curve</strong> — log10(mcap) = a + b·log10(TVL), Huber-fitted on the live set. The slope is measured, not assumed.</li>
         <li><strong>Momentum</strong> — the 7-day TVL change through a tanh squash, so one wild week can lift a protocol but never dominate the board.</li>
