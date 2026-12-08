@@ -1,15 +1,16 @@
 // Token radar entry (Node 22+, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the radar-5 fitted model in lib/model.ts, writes the ranked board
+// pre-token protocol with the radar-9 fitted model in lib/model.ts, writes the ranked board
 // to /output/board.json, writes the dashboard's data to /output/data.js, copies this
 // repository's dashboard/ and screenshots/ to /output, and writes /output/dossier.json last
 // with the vendored make.fun library — the scorer rebuilds that dossier from /output and
 // compares bytes.
 //
-// radar-5 fits a Huber size curve of log10(mcap) on log10(TVL) from the snapshot's own
+// radar-9 fits a Huber size curve of log10(mcap) on log10(TVL) from the snapshot's own
 // live-token protocols, estimates each protocol's peer token odds with a logistic model
-// over all 758 protocols, ranks by expected value (launch value x odds), and reports
+// over all 758 protocols (exact category dummies for every category with at least ten
+// peers, plus quadratic size and age terms), ranks by expected value (launch x odds), and reports
 // bootstrap rank ranges and a held-out validation on two splits (see lib/model.ts); the
 // run log below states the fitted curve, the odds AUCs, how the board's confidence bands
 // distribute, and which protocols head the board, so a reader of the log can tell a

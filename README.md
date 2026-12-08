@@ -45,7 +45,7 @@ The run log states which size-curve anchor was used (fitted or fallback), the he
 check's headline numbers on both splits, how the board's confidence bands distribute, the age-tier mix, and the
 top five protocols by expected value.
 
-## How the model works (radar-5)
+## How the model works (radar-9)
 
 A protocol counts as **pre-token** when its record carries no token at all — no market cap, no
 CoinGecko id, no symbol. The board ranks exactly the protocols the house watchlist rule keeps
@@ -57,9 +57,11 @@ categories are set aside with the reason, and protocols whose token already trad
 separately as the market's own reference values. Every one of the snapshot's 758 protocols is
 accounted for in the ledger.
 
-radar-5 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
-Each stage is a small pure function with its own constants, so a reader can audit one signal
-at a time:
+The valuation is a **fitted size curve, staged multipliers, and peer odds**. radar-9 keeps
+the curve and the stages exactly as fitted before and rebuilds only the peer-odds features —
+the model's weakest measured part — because the old odds could not see what kind of
+protocol it was scoring. Each stage is a small pure function with its own constants, so a
+reader can audit one signal at a time:
 
 ```
 curve     = 10^(a + b·log10(TVL))            (Huber-fitted on the live set, see below)
@@ -68,7 +70,7 @@ spike     = 0.96 if age < 180d and change_7d > 40%, else 1
 maturity  = [0.55 + 0.45 × (1 − exp(−age_days / 540))] × tier(age)
 breadth   = [1 + 0.03 × min(chains − 1, 5)] × concentration
 launch    = curve × momentum × spike × maturity × breadth × category
-odds      = logistic(TVL, age, chains, change_7d, category)   (fitted on all 758)
+odds      = logistic(TVL, age, chains, change_7d, exact category, size², age²)  (all 758)
 expected  = launch × odds
 ```
 
@@ -97,10 +99,19 @@ expected  = launch × odds
 - **Category prior** prices fee-bearing governance (lending, DEXs, derivatives) slightly richer
   than pass-through infrastructure (bridges, oracles).
 - **Peer odds** is a logistic model over all 758 protocols: does a protocol with this TVL, age,
-  chain count, 7-day change and category have a token? Features are standardised and the model
-  is fitted by gradient descent (1500 fixed steps, no randomness). The odds step the launch
-  value down to the expected value the board sorts on. The odds are clamped to [0.02, 0.98] so
-  no row is ever valued at zero.
+  chain count, 7-day change and category have a token? radar-9's feature set is where the
+  model changed. The old odds summarised category as eight substring buckets, which cannot
+  express that risk curators (5 of 39 carry a token), centralised exchanges (14 of 56) and
+  onchain capital allocators (9 of 29) rarely have one while lending (59 of 75) and DEXs
+  (73 of 99) usually do. Now every category with at least ten peers in the fit set earns its
+  own exact dummy — below ten peers a dummy would memorise a handful of protocols instead of
+  measuring a category — and quadratic size and age terms (centred log TVL and log age, plus
+  their product) let the odds bend with size and age instead of only rising. Features are
+  standardised and the model is fitted by gradient descent (1500 fixed steps, no randomness);
+  the category vocabulary is fitted on the same rows as the weights, so a held-out split
+  never sees the validation half's categories either. The odds step the launch value down to
+  the expected value the board sorts on, clamped to [0.02, 0.98] so no row is ever valued
+  at zero.
 
 The board's published breakdown (`board.json` → `model`) carries the fitted curve parameters
 and each stage multiplier, so the expected value can be recomputed from the row. The dashboard
@@ -119,8 +130,10 @@ actually trade at; the odds model is fitted on the same half and its AUC measure
 half. The dashboard reports both splits' median |log error| and within-2×/3× shares, and both
 AUCs. Log error is the honest metric for values spanning orders of magnitude: a 2× miss costs
 the same whether the protocol is worth $2M or $2B. On this snapshot: split 1 median |log error|
-1.16 with 26% within 2× and odds AUC 0.74; split 2 median |log error| 1.45 with 31% within 2×
-and odds AUC 0.71. The ranking itself uses the full-pool fits, so no live protocol is wasted —
+1.16 with 26% within 2× and odds AUC 0.78; split 2 median |log error| 1.45 with 31% within 2×
+and odds AUC 0.76. The value errors are unchanged from the previous model — the curve and
+stages did not move — while the odds AUC rose from 0.74/0.71 on the same two splits, which is
+the whole of radar-9's change, measured where it was made. The ranking itself uses the full-pool fits, so no live protocol is wasted —
 and the dashboard shows both halves' errors instead of hiding that the fitted slope moves
 between them (0.59 on split 1, 0.23 on split 2).
 
@@ -160,7 +173,7 @@ CSV export carries each row's band width as its own column so the caveat survive
 - **Compare two protocols** — pick any two rows and see them stage by stage, with A÷B ratios and
   a verdict naming the single widest gap ("the widest single gap is maturity at 1.42×"). It
   answers the question a ranking alone cannot: *why* does one protocol outrank another?
-- **Model sandbox** — every constant is a slider, including radar-5's curve intercept and slope.
+- **Model sandbox** — every constant is a slider, including radar-9's curve intercept and slope.
   Set the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves. The
   board, detail, compare view and CSV export all recompute under the sandbox model, so nothing
   on the page goes stale.
@@ -190,8 +203,10 @@ net is negative, the verdict says so — farm it for the optionality, not the ex
   board would move with it. The bootstrap rank ranges exist for exactly this reason.
 - **The odds are a cross-sectional proxy, not a forecast.** "Has a token now" stands in for
   "will launch a token". Survivorship and timing bias both apply: protocols that already
-  launched are older and different in ways the features only partly capture. AUC 0.74/0.71 is
-  real discrimination, not certainty.
+  launched are older and different in ways the features only partly capture. AUC 0.78/0.76 is
+  real discrimination, not certainty. The exact category dummies also inherit the snapshot's
+  category labels: a category with fewer than ten peers gets no dummy of its own, and a
+  relabelled category would have to earn its dummy again on the next snapshot.
 - **The farm verdict rests on one stated assumption** — farmers split 5% of the launch value
   pro-rata by capital farmed. The true split is unknowable from the snapshot; the verdict is
   useful for comparing rows, not for promising dollars.
@@ -217,7 +232,7 @@ net is negative, the verdict says so — farm it for the optionality, not the ex
 
 ```
 main.ts                  entry point: read snapshot, score, write outputs, dossier last
-lib/model.ts             the radar-5 fitted model: features, stages, size curve, peer odds,
+lib/model.ts             the radar-9 fitted model: features, stages, size curve, peer odds,
                          check, band summary, comparison, board, farm plans
 vendor/makefun-board.ts  the kit's dossier library, byte-for-byte (do not edit)
 dashboard/               the static dashboard (no framework, no network)

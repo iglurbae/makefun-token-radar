@@ -122,7 +122,7 @@
 
 <section class="panel sandbox" aria-label="Model sandbox">
   <h2>Model sandbox</h2>
-  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page. The curve intercept and slope are radar-5's fit: move the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves.</p>
+  <p class="muted">The board's model, exposed. Move a slider and the whole board re-ranks under your assumptions — nothing is fetched, everything is recomputed from the snapshot figures already on this page. The curve intercept and slope are radar-9's fit: move the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves.</p>
   <div class="sliders">
     <label>Curve intercept <span id="v-int"></span>
       <input id="s-int" type="range" min="0" max="6" step="0.05">
@@ -142,7 +142,7 @@
     <label>Single-chain concentration <span id="v-conc"></span>
       <input id="s-conc" type="range" min="0" max="0.20" step="0.01">
     </label>
-    <button id="reset" class="btn" type="button">Reset to radar-5</button>
+    <button id="reset" class="btn" type="button">Reset to radar-9</button>
   </div>
   <p class="formula" id="formula"></p>
 </section>
@@ -153,7 +153,7 @@
     <div>
       <h3>What “expected value” means</h3>
       <p>Two numbers, multiplied. The <strong>launch value</strong> is what the token could be worth at launch if it priced like comparable live protocols price against their TVL today — read off the fitted size curve, then adjusted by the staged multipliers. The <strong>peer token odds</strong> estimate how likely a protocol with this record is to have a token at all, from the peers' own record. The <strong>expected value</strong> is launch × odds: the ranking device. It is not a promise and not a price prediction.</p>
-      <h3>The model (radar-5)</h3>
+      <h3>The model (radar-9)</h3>
       <ul>
         <li><strong>Size curve</strong> — log10(mcap) = a + b·log10(TVL), Huber-fitted on the live set. The slope is measured, not assumed.</li>
         <li><strong>Momentum</strong> — the 7-day TVL change through a tanh squash, so one wild week can lift a protocol but never dominate the board.</li>
@@ -161,7 +161,7 @@
         <li><strong>Maturity</strong> — an exponential survival curve times a discrete age tier (nascent / young / established / veteran).</li>
         <li><strong>Breadth net of concentration</strong> — +3% per extra chain (capped at five), minus a penalty that phases in for large single-chain protocols.</li>
         <li><strong>Category prior</strong> — a small, published adjustment per category; fee-bearing governance prices slightly richer than pass-through infrastructure.</li>
-        <li><strong>Peer odds</strong> — a logistic model on TVL, age, chains, 7-day change and category, fitted over all 758 protocols and scored by AUC held out twice.</li>
+        <li><strong>Peer odds</strong> — a logistic model on TVL, age, chains, 7-day change and category, fitted over all 758 protocols and scored by AUC held out twice. Every category with at least ten peers gets its own exact dummy — risk curators and centralised exchanges rarely carry a token, lending and DEXs usually do — and quadratic size and age terms let the odds bend instead of only rising.</li>
         <li><strong>Rank ranges</strong> — the curve refitted on 200 bootstrap resamples of the live set; each row's range is its rank's 10th–90th percentile.</li>
       </ul>
     </div>

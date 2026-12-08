@@ -3,8 +3,10 @@
 // from the snapshot figures, using the same fitted model the entry program ran — the sandbox
 // re-ranks live, and the detail view's stage bars are recomputed under the sandbox model too,
 // so they never go stale.
-// radar-5: the value is a Huber-fitted size curve (log10 mcap on log10 TVL) times the staged
-// multipliers, stepped down by peer token odds from a logistic model over all 758 protocols.
+// radar-9: the value is a Huber-fitted size curve (log10 mcap on log10 TVL) times the staged
+// multipliers, stepped down by peer token odds from a logistic model over all 758 protocols
+// whose features carry exact category dummies (every category with at least ten peers) and
+// quadratic size/age terms, so the odds see what kind of protocol this is, not just its size.
 // The board ranks by expected value (launch x odds); every row carries a bootstrap rank range,
 // and the ledger accounts for every protocol in the snapshot.
 (function () {
@@ -147,11 +149,15 @@
     if (!O) return 0.5;
     var age = (r.age_days === null || r.age_days === undefined) ? 365 : r.age_days;
     var change = (r.change_7d === null || r.change_7d === undefined) ? 0 : r.change_7d;
-    var cat = (r.category || '').toLowerCase();
-    var f = [1, Math.log10(Math.max(r.tvl_usd, 1)), (r.age_days === null || r.age_days === undefined) ? 1 : 0,
-      Math.log10(age + 30), Math.log10(r.chains.length + 1), Math.tanh(change / 60),
+    var cat = (r.category || '').trim().toLowerCase();
+    var logTvl = Math.log10(Math.max(r.tvl_usd, 1));
+    var logAge = Math.log10(age + 30);
+    var f = [1, logTvl, (r.age_days === null || r.age_days === undefined) ? 1 : 0,
+      logAge, Math.log10(r.chains.length + 1), Math.tanh(change / 60),
       (r.change_7d === null || r.change_7d === undefined) ? 1 : 0];
     ODDS_CATS.forEach(function (c) { f.push(cat.indexOf(c) >= 0 ? 1 : 0); });
+    f.push(Math.pow(logTvl - 7, 2), Math.pow(logAge - 2.5, 2), logTvl * logAge);
+    (O.categories || []).forEach(function (c) { f.push(cat === c ? 1 : 0); });
     var z = 0;
     for (var j = 0; j < f.length; j++) {
       var v = j === 0 ? 1 : (f[j] - O.means[j]) / O.sds[j];

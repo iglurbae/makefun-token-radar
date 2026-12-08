@@ -1,7 +1,13 @@
-// Token radar model, radar-5: one sealed snapshot in, one ranked board out.
+// Token radar model, radar-9: one sealed snapshot in, one ranked board out.
 //
-// radar-5 rebuilds the valuation on what the snapshot's own live protocols actually
-// show, and ranks by expected value instead of by a raw launch estimate:
+// radar-9 keeps radar-5's valuation — fitted size curve, staged multipliers, expected-
+// value ranking — and rebuilds only the peer-odds features, the model's weakest measured
+// part: exact category dummies for every category with at least ten peers in the fit set
+// (the old eight substring buckets could not see that risk curators, centralised
+// exchanges and capital allocators rarely carry a token while lending and DEXs usually
+// do), plus quadratic size and age terms so the odds can bend instead of only rising.
+// Held out, that one change lifts the odds AUC from 0.74/0.71 to 0.78/0.76 on the two
+// published splits; everything else about the valuation is radar-5 unchanged:
 //
 //   size curve   log10(mcap) = a + b*log10(TVL), Huber-robust fit on the live set.
 //                The slope is fitted, not assumed: the market pays less per TVL dollar
@@ -152,7 +158,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named in the dashboard. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-9';
 
 /** How many live-token protocols the reference view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -272,7 +278,7 @@ export interface RadarRow {
   maturity_multiplier: number;
   breadth_multiplier: number;
   category_prior: number;
-  /** radar-5 stage outputs, published so the dashboard can explain every dollar. */
+  /** Stage outputs, published so the dashboard can explain every dollar. */
   curve_value_usd: number;
   concentration_multiplier: number;
   tier_multiplier: number;
@@ -365,11 +371,13 @@ export interface BandSummary {
   median_width: number;
 }
 
-/** The peer-odds model the dashboard mirrors: weights, standardisation, and its AUCs. */
+/** The peer-odds model the dashboard mirrors: weights, standardisation, category dummies. */
 export interface OddsModel {
   weights: number[];
   means: number[];
   sds: number[];
+  /** Exact (lowercased) categories that earned their own dummy in the fit set, sorted. */
+  categories: string[];
 }
 
 /** Everything the dashboard renders. */
@@ -750,23 +758,52 @@ export function curveValue(tvl: number, curve: SizeCurve): number {
 export const ODDS_CATEGORIES = ['lending', 'dexs', 'derivatives', 'yield aggregator', 'liquid staking', 'bridge', 'cdp', 'restaking'];
 
 /**
+ * A category earns an exact dummy of its own when at least this many protocols in the
+ * fit set carry it. Below that the dummy would memorise a handful of peers instead of
+ * measuring a category; at or above it, the category's own token rate is real evidence
+ * the eight substring buckets above cannot express (risk curators and centralised
+ * exchanges sit far below the peer average, lending and DEXs far above it).
+ */
+export const ODDS_CATEGORY_MIN_PEERS = 10;
+
+/** The exact categories with enough peers in `rows` to earn a dummy, lowercased, sorted. */
+export function oddsCategoryVocab(rows: SnapshotProtocol[]): string[] {
+  const counts = new Map<string, number>();
+  for (const p of rows) {
+    const cat = (p.category ?? '').trim().toLowerCase();
+    if (cat !== '') counts.set(cat, (counts.get(cat) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, n]) => n >= ODDS_CATEGORY_MIN_PEERS)
+    .map(([cat]) => cat)
+    .sort();
+}
+
+/**
  * The odds model's features for one protocol, in a fixed order the dashboard mirrors:
  * intercept, log10 TVL, age missing, log10(age + 30), log10(chains + 1), tanh(change/60),
- * change missing, then one dummy per ODDS_CATEGORIES entry (substring match, lowercased).
+ * change missing, one dummy per ODDS_CATEGORIES entry (substring match, lowercased),
+ * the quadratic size and age terms (log10 TVL centred at $10M, log10 age centred near
+ * ten months, and their product — token odds bend with size and age, they do not only
+ * rise), then one exact dummy per category in the fit set's vocabulary.
  */
-export function oddsFeatures(p: SnapshotProtocol, asOf: string): number[] {
+export function oddsFeatures(p: SnapshotProtocol, asOf: string, categories: string[] = []): number[] {
   const age = ageDays(asOf, p.listed_at);
-  const cat = (p.category ?? '').toLowerCase();
+  const cat = (p.category ?? '').trim().toLowerCase();
+  const logTvl = Math.log10(Math.max(p.tvl_usd, 1));
+  const logAge = Math.log10((age ?? 365) + 30);
   const feats = [
     1,
-    Math.log10(Math.max(p.tvl_usd, 1)),
+    logTvl,
     age === null ? 1 : 0,
-    Math.log10((age ?? 365) + 30),
+    logAge,
     Math.log10(p.chains.length + 1),
     Math.tanh(finite(p.change_7d, 0) / 60),
     p.change_7d === null ? 1 : 0,
   ];
   for (const c of ODDS_CATEGORIES) feats.push(cat.includes(c) ? 1 : 0);
+  feats.push((logTvl - 7) ** 2, (logAge - 2.5) ** 2, logTvl * logAge);
+  for (const c of categories) feats.push(cat === c ? 1 : 0);
   return feats;
 }
 
@@ -780,7 +817,8 @@ function sigmoid(z: number): number {
  * No randomness anywhere, so the same snapshot always fits the same weights.
  */
 export function fitOdds(rows: SnapshotProtocol[], asOf: string): OddsModel {
-  const X = rows.map((p) => oddsFeatures(p, asOf));
+  const categories = oddsCategoryVocab(rows);
+  const X = rows.map((p) => oddsFeatures(p, asOf, categories));
   const y = rows.map((p) => (isPreToken(p) ? 0 : 1));
   const d = X[0]!.length;
   const means: number[] = new Array(d).fill(0);
@@ -806,12 +844,12 @@ export function fitOdds(rows: SnapshotProtocol[], asOf: string): OddsModel {
     }
     for (let j = 0; j < d; j++) weights[j]! -= 0.1 * (grad[j]! / Z.length + 0.01 * weights[j]!);
   }
-  return { weights, means, sds };
+  return { weights, means, sds, categories };
 }
 
 /** The odds model's estimate for one protocol, clamped into the model's odds range. */
 export function predictOdds(p: SnapshotProtocol, asOf: string, odds: OddsModel, model: ModelConstants): number {
-  const f = oddsFeatures(p, asOf);
+  const f = oddsFeatures(p, asOf, odds.categories);
   let z = 0;
   for (let j = 0; j < f.length; j++) {
     const v = j === 0 ? 1 : (f[j]! - odds.means[j]!) / odds.sds[j]!;
@@ -1413,6 +1451,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       weights: odds.weights.map((w) => round4(w)),
       means: odds.means.map((w) => round4(w)),
       sds: odds.sds.map((w) => round4(w)),
+      categories: odds.categories,
     },
     band_summary: summarizeBands(boardProtocolsForBands),
     integrity,
