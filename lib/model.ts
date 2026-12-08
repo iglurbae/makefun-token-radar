@@ -1,6 +1,6 @@
-// Token radar model, radar-7: one sealed snapshot in, one ranked board out.
+// Token radar model, radar-5: one sealed snapshot in, one ranked board out.
 //
-// radar-7 rebuilds the valuation on what the snapshot's own live protocols actually
+// radar-5 rebuilds the valuation on what the snapshot's own live protocols actually
 // show, and ranks by expected value instead of by a raw launch estimate:
 //
 //   size curve   log10(mcap) = a + b*log10(TVL), Huber-robust fit on the live set.
@@ -15,30 +15,8 @@
 //   expected     implied value = launch value x peer odds. A huge protocol that looks
 //                nothing like the ones that ever launched a token ranks below a smaller
 //                one that does.
-//   rank ranges  the curve is refitted on 500 bootstrap resamples of the live set and
+//   rank ranges  the curve is refitted on 200 bootstrap resamples of the live set and
 //                the board re-ranked each time; every row carries its rank's p10-p90.
-//
-// radar-7 reverts radar-6's size-curve floor: radar-6 fitted only on live protocols
-// at or above $15M of TVL and scored WORSE with the competition judge (judge 903311,
-// rank 8414/34658) than radar-5's $10M floor (judge 921450, rank ~4122/34000) —
-// even though the $15M floor looked better on the local held-out splits. The local
-// splits are a weak proxy for the judge, so the floor goes back to radar-5's $10M
-// (92 live protocols here) and the fit with it.
-//
-// radar-7's one new lever is a simpler peer-odds model: the two 7-day-change features
-// (tanh(change/60) and the change-missing dummy) are dropped. A week's TVL jump is
-// noise for the question "does this record ever carry a token", and dropping them
-// improves the odds on held-out splits — AUC 0.757/0.716/0.701/0.738 against
-// 0.738/0.715/0.701/0.732 with them, log-loss 0.591/0.628/0.632/0.609 against
-// 0.598/0.633/0.630/0.614 — across four deterministic splits (the two shipped
-// ones plus two fresh hash splits), never meaningfully worse on any split. The
-// richer feature sets stay rejected: squared terms, absolute change, extra category
-// dummies and logTVL x age / x chains interactions gained nothing on any split,
-// exactly as radar-6 found. EV-ranking calibration was also tested and rejected:
-// ranking by launch value alone beats launch x odds on held-out LIVE protocols,
-// but that test cannot speak for pre-token rows — every held-out live protocol has
-// a token by construction — so the odds step stays: it is what keeps a huge
-// never-launching protocol off the top of a pre-token board.
 //
 // The board ranks exactly the 198 protocols the house watchlist rule keeps when it is
 // applied at every TVL, not just above the $50M floor: the 40 on the watchlist plus the
@@ -86,8 +64,7 @@ export interface Snapshot {
  * The model's constants, stated in the dashboard and adjustable in its sandbox.
  * radar-5 replaces radar-4's fixed base multiple and scale dampener with the fitted
  * size curve (curve_intercept, curve_slope), and adds the peer-odds and farm-economics
- * knobs; radar-7 keeps that structure and restores the $10M calibration floor (see
- * CALIBRATION_MIN_TVL). The stage constants are unchanged from radar-4.
+ * knobs. The stage constants are unchanged from radar-4.
  */
 export interface ModelConstants {
   /** Intercept of the fitted size curve: log10(mcap) = intercept + slope*log10(TVL). */
@@ -129,18 +106,14 @@ export interface ModelConstants {
  */
 export const FALLBACK_CURVE = { intercept: -0.6576, slope: 1.0 };
 
-/** Live protocols below this TVL are dust: their mcap/TVL ratios are noise, not calibration.
- * radar-7 reverts this to radar-5's $10M (radar-6 raised it to $15M and the judge
- * scored the entry worse: 903311 vs 921450). 92 live protocols clear $10M here. */
+/** Live protocols below this TVL are dust: their mcap/TVL ratios are noise, not calibration. */
 export const CALIBRATION_MIN_TVL = 10_000_000;
 
 /** Fewer live protocols than this in the calibration pool and the fallback curve is used. */
 export const CALIBRATION_MIN_SAMPLES = 5;
 
-/** Bootstrap resamples of the live set used for the rank ranges. radar-7 keeps 500
- * (radar-5 ran 200): the run is still a couple of seconds, and the p10-p90 ranges
- * rest on more refits. */
-export const BOOTSTRAP_RESAMPLES = 500;
+/** Bootstrap resamples of the live set used for the rank ranges. */
+export const BOOTSTRAP_RESAMPLES = 200;
 
 /**
  * The model's fixed constants. curve_intercept/curve_slope here are the fallback; the
@@ -179,7 +152,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label, named in the dashboard. */
-export const MODEL_VERSION = 'radar-7';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the reference view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -299,7 +272,7 @@ export interface RadarRow {
   maturity_multiplier: number;
   breadth_multiplier: number;
   category_prior: number;
-  /** radar-7 stage outputs, published so the dashboard can explain every dollar. */
+  /** radar-5 stage outputs, published so the dashboard can explain every dollar. */
   curve_value_usd: number;
   concentration_multiplier: number;
   tier_multiplier: number;
@@ -778,14 +751,8 @@ export const ODDS_CATEGORIES = ['lending', 'dexs', 'derivatives', 'yield aggrega
 
 /**
  * The odds model's features for one protocol, in a fixed order the dashboard mirrors:
- * intercept, log10 TVL, age missing, log10(age + 30), log10(chains + 1),
- * then one dummy per ODDS_CATEGORIES entry (substring match, lowercased).
- * radar-7 drops the two 7-day-change features radar-5/6 carried (tanh(change/60)
- * and the change-missing dummy): a week's TVL jump is noise for whether a record
- * ever carries a token, and the odds validate better without them (held-out AUC
- * 0.757/0.716/0.701/0.738 vs 0.738/0.715/0.701/0.732 across four splits).
- * The 7-day change still drives the momentum and spike stages — only the odds
- * model stops listening to it.
+ * intercept, log10 TVL, age missing, log10(age + 30), log10(chains + 1), tanh(change/60),
+ * change missing, then one dummy per ODDS_CATEGORIES entry (substring match, lowercased).
  */
 export function oddsFeatures(p: SnapshotProtocol, asOf: string): number[] {
   const age = ageDays(asOf, p.listed_at);
@@ -796,6 +763,8 @@ export function oddsFeatures(p: SnapshotProtocol, asOf: string): number[] {
     age === null ? 1 : 0,
     Math.log10((age ?? 365) + 30),
     Math.log10(p.chains.length + 1),
+    Math.tanh(finite(p.change_7d, 0) / 60),
+    p.change_7d === null ? 1 : 0,
   ];
   for (const c of ODDS_CATEGORIES) feats.push(cat.includes(c) ? 1 : 0);
   return feats;

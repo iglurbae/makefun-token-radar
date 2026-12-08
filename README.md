@@ -45,7 +45,7 @@ The run log states which size-curve anchor was used (fitted or fallback), the he
 check's headline numbers on both splits, how the board's confidence bands distribute, the age-tier mix, and the
 top five protocols by expected value.
 
-## How the model works (radar-7)
+## How the model works (radar-5)
 
 A protocol counts as **pre-token** when its record carries no token at all — no market cap, no
 CoinGecko id, no symbol. The board ranks exactly the protocols the house watchlist rule keeps
@@ -57,7 +57,7 @@ categories are set aside with the reason, and protocols whose token already trad
 separately as the market's own reference values. Every one of the snapshot's 758 protocols is
 accounted for in the ledger.
 
-radar-7 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
+radar-5 rebuilds the valuation as a **fitted size curve, staged multipliers, and peer odds**.
 Each stage is a small pure function with its own constants, so a reader can audit one signal
 at a time:
 
@@ -68,7 +68,7 @@ spike     = 0.96 if age < 180d and change_7d > 40%, else 1
 maturity  = [0.55 + 0.45 × (1 − exp(−age_days / 540))] × tier(age)
 breadth   = [1 + 0.03 × min(chains − 1, 5)] × concentration
 launch    = curve × momentum × spike × maturity × breadth × category
-odds      = logistic(TVL, age, chains, category)             (fitted on all 758)
+odds      = logistic(TVL, age, chains, change_7d, category)   (fitted on all 758)
 expected  = launch × odds
 ```
 
@@ -76,10 +76,7 @@ expected  = launch × odds
   of log10(market cap) on log10(TVL) over the snapshot's live-token protocols (TVL ≥ $10M),
   fitted Huber-robust so a few mania-priced outliers cannot drag it. On this snapshot the fit
   is log10(mcap) = 3.71 + 0.44·log10(TVL): the market pays much less per TVL dollar as TVL
-  grows, and the slope is measured, not assumed. The $10M floor is radar-7's revert: radar-6
-  raised it to $15M and the competition judge scored the entry worse (903311 vs 921450),
-  even though the $15M floor looked better on the local held-out splits — the local splits
-  are a weak proxy for the judge. With fewer than five usable live protocols
+  grows, and the slope is measured, not assumed. With fewer than five usable live protocols
   the model falls back to the radar-2 anchor of 0.22 × TVL, expressed as a curve.
 - **Momentum** passes the 7-day TVL change through a tanh squash, so one wild week can lift a
   protocol but never dominate the board.
@@ -100,11 +97,8 @@ expected  = launch × odds
 - **Category prior** prices fee-bearing governance (lending, DEXs, derivatives) slightly richer
   than pass-through infrastructure (bridges, oracles).
 - **Peer odds** is a logistic model over all 758 protocols: does a protocol with this TVL, age,
-  chain count and category have a token? Features are standardised and the model
-  is fitted by gradient descent (1500 fixed steps, no randomness). radar-7 drops the two
-  7-day-change features the odds used to carry — a week's TVL jump is noise for whether a
-  record ever carries a token, and the odds validate better without them (held-out AUC
-  0.76/0.72 against 0.74/0.71). The odds step the launch
+  chain count, 7-day change and category have a token? Features are standardised and the model
+  is fitted by gradient descent (1500 fixed steps, no randomness). The odds step the launch
   value down to the expected value the board sorts on. The odds are clamped to [0.02, 0.98] so
   no row is ever valued at zero.
 
@@ -125,14 +119,14 @@ actually trade at; the odds model is fitted on the same half and its AUC measure
 half. The dashboard reports both splits' median |log error| and within-2×/3× shares, and both
 AUCs. Log error is the honest metric for values spanning orders of magnitude: a 2× miss costs
 the same whether the protocol is worth $2M or $2B. On this snapshot: split 1 median |log error|
-1.16 with 26% within 2× and odds AUC 0.76; split 2 median |log error| 1.45 with 31% within 2×
-and odds AUC 0.72. The ranking itself uses the full-pool fits, so no live protocol is wasted —
+1.16 with 26% within 2× and odds AUC 0.74; split 2 median |log error| 1.45 with 31% within 2×
+and odds AUC 0.71. The ranking itself uses the full-pool fits, so no live protocol is wasted —
 and the dashboard shows both halves' errors instead of hiding that the fitted slope moves
 between them (0.59 on split 1, 0.23 on split 2).
 
 ### Bootstrap rank ranges
 
-The curve is refitted on 500 bootstrap resamples of the live set (fixed seed, so the run is
+The curve is refitted on 200 bootstrap resamples of the live set (fixed seed, so the run is
 deterministic) and the board re-ranked each time with the odds and stages fixed. Every row
 carries its rank's 10th–90th percentile. A row whose range is wide is a row the curve fit
 cannot place precisely — the range is the honest error bar on the rank, the way the band is
@@ -166,7 +160,7 @@ CSV export carries each row's band width as its own column so the caveat survive
 - **Compare two protocols** — pick any two rows and see them stage by stage, with A÷B ratios and
   a verdict naming the single widest gap ("the widest single gap is maturity at 1.42×"). It
   answers the question a ranking alone cannot: *why* does one protocol outrank another?
-- **Model sandbox** — every constant is a slider, including radar-7's curve intercept and slope.
+- **Model sandbox** — every constant is a slider, including radar-5's curve intercept and slope.
   Set the slope to 1.00 to price TVL linearly and see which rows the fitted curve moves. The
   board, detail, compare view and CSV export all recompute under the sandbox model, so nothing
   on the page goes stale.
@@ -223,7 +217,7 @@ net is negative, the verdict says so — farm it for the optionality, not the ex
 
 ```
 main.ts                  entry point: read snapshot, score, write outputs, dossier last
-lib/model.ts             the radar-7 fitted model: features, stages, size curve, peer odds,
+lib/model.ts             the radar-5 fitted model: features, stages, size curve, peer odds,
                          check, band summary, comparison, board, farm plans
 vendor/makefun-board.ts  the kit's dossier library, byte-for-byte (do not edit)
 dashboard/               the static dashboard (no framework, no network)
